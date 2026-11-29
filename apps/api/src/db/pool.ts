@@ -57,9 +57,35 @@ export async function checkDatabase(): Promise<void> {
   await query('select 1');
 }
 
+/**
+ * إغلاق المجمع — **آمن ضد التكرار (idempotent)**.
+ *
+ * سبب الإصلاح: `shutdown` قد يُستدعى أكثر من مرة (إشارة من لوحة الاستضافة + إشارة
+ * ثانية بعدها، أو SIGINT ثم SIGTERM). الاستدعاء الثاني كان يجد `pool` غير معدوم بعد
+ * فيُنفّذ `end()` مرة أخرى، فترفع `pg` الخطأ `Called end on pool more than once`
+ * كوعد مرفوض غير معالج عند الإغلاق.
+ *
+ * الحل: يُخزَّن وعد الإغلاق الأول ويُعاد لكل مستدعٍ لاحق، ويُصفَّر `pool` قبل الانتظار
+ * حتى لا يدخل أي مستدعٍ جديد في المسار. لا تغيير في أي منطق آخر.
+ */
+let closing: Promise<void> | null = null;
+
 export async function closePool(): Promise<void> {
-  if (pool) {
-    await pool.end();
-    pool = null;
-  }
+  if (closing) return closing;
+  const current = pool;
+  if (!current) return;
+  pool = null;
+  closing = current
+    .end()
+    .catch((err: unknown) => {
+      // فشل الإغلاق لا يُسقط عملية الإيقاف: الاتصالات تُغلق من جهة الخادم على أي حال.
+      logger.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        'تعذّر إغلاق مجمع قاعدة البيانات',
+      );
+    })
+    .then(() => {
+      closing = null;
+    });
+  return closing;
 }
