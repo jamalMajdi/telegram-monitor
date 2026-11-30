@@ -569,6 +569,12 @@ export interface TelegramResultSummary {
   state: string;
   /** حالة النشر الموازية لحالة المعالجة (P4-هـ). */
   publishState: string;
+  aiDecision?: string | null;
+  aiCategory?: string | null;
+  aiProvider?: string | null;
+  aiReason?: string | null;
+  aiLatencyMs?: number | null;
+  aiConfidence?: number | null;
   reviewState: TelegramReviewState;
   receivedAt: string;
   isRepeat: boolean;
@@ -595,7 +601,7 @@ export interface TelegramResultList {
   offset?: number;
 }
 
-export type TelegramPublishState = 'not_routed' | 'routed' | 'awaiting_review';
+export type TelegramPublishState = 'not_routed' | 'routed' | 'awaiting_review' | 'rejected_by_ai';
 
 export interface JourneyEvent {
   at: string;
@@ -899,6 +905,7 @@ export const telegramRulesApi = {
 };
 
 export const telegramResultsApi = {
+  aiStats: () => api<{ stats: { kept: number; rejected: number; cached: number; fallback: number } }>('/telegram/results/ai-stats'),
   list: (
     params: {
       review?: TelegramReviewState;

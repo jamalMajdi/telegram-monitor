@@ -5,6 +5,7 @@
  * في أي استعلام هنا (O03). النص الأصلي يُعاد مقنَّعاً في مواضع التواصل.
  */
 import { Router } from 'express';
+import { query } from '../../db/pool.js';
 import { z } from 'zod';
 import { asyncHandler, parseBody } from '../../lib/http.js';
 import { badRequest, notFound } from '../../lib/errors.js';
@@ -20,7 +21,7 @@ const listSchema = z.object({
   review: z.enum(['none', 'needs_review', 'reviewed']).optional(),
   classificationId: z.string().uuid().optional(),
   state: z.enum(['processed', 'failed', 'matched']).optional(),
-  publishState: z.enum(['not_routed', 'routed', 'awaiting_review']).optional(),
+  publishState: z.enum(['not_routed', 'routed', 'awaiting_review', 'rejected_by_ai']).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   // المؤشِّر هو المسار المعتمد (Q30). `offset` يبقى للتوافق مع عملاء قدامى فقط.
   cursor: z.string().min(1).max(200).optional(),
@@ -143,6 +144,17 @@ export function createTelegramResultsRouter(deps: {
       });
     }),
   );
+
+  router.get('/results/ai-stats', asyncHandler(async (req, res) => {
+    const auth = currentAuth(req);
+    const result = await query<{ kept: number; rejected: number; cached: number; fallback: number }>(
+      `select count(*) filter (where ai_decision='keep')::int as kept,
+        count(*) filter (where ai_decision='reject')::int as rejected,
+        count(*) filter (where ai_provider='cache')::int as cached,
+        count(*) filter (where ai_decision in ('fallback_allow','fallback_review'))::int as fallback
+        from message_identity where user_id=$1`, [auth.user.id]);
+    res.json({ stats: result.rows[0] });
+  }));
 
   router.get(
     '/results/:identityId',

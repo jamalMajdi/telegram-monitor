@@ -290,7 +290,7 @@ export interface IdentityRoutingContext {
   sourceId: string;
   reviewState: 'none' | 'needs_review' | 'reviewed';
   resolvedTemplateId: string | null;
-  publishState: 'not_routed' | 'routed' | 'awaiting_review';
+  publishState: 'not_routed' | 'routed' | 'awaiting_review' | 'rejected_by_ai';
 }
 
 export interface PublishStore {
@@ -1249,7 +1249,7 @@ export class PgPublishStore implements PublishStore {
       source_id: string;
       review_state: 'none' | 'needs_review' | 'reviewed';
       resolved_template_id: string | null;
-      publish_state: 'not_routed' | 'routed' | 'awaiting_review';
+      publish_state: 'not_routed' | 'routed' | 'awaiting_review' | 'rejected_by_ai';
     }>(
       `select mi.id as identity_id, mi.source_id, mi.review_state, mi.publish_state,
               mtr.template_id as resolved_template_id

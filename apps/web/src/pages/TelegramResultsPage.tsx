@@ -21,6 +21,7 @@ const publishStateLabels: Record<string, { label: string; tone: 'green' | 'amber
   not_routed: { label: 'لم يُوجَّه', tone: 'slate' },
   routed: { label: 'موجَّه للنشر', tone: 'blue' },
   awaiting_review: { label: 'بانتظار مراجعة', tone: 'amber' },
+  rejected_by_ai: { label: 'مرفوض بالذكاء الاصطناعي', tone: 'amber' },
 };
 
 export default function TelegramResultsPage() {
@@ -36,6 +37,7 @@ export default function TelegramResultsPage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const aiStats = useQuery(() => telegramResultsApi.aiStats(), []);
   const classifications = useQuery(() => telegramResultsApi.classifications(), []);
 
   const load = useCallback(
@@ -103,6 +105,7 @@ export default function TelegramResultsPage() {
         </button>
       </div>
 
+      {aiStats.data ? <div className="card text-sm text-slate-600">الفلترة الذكية: مقبولة {aiStats.data.stats.kept} · مرفوضة {aiStats.data.stats.rejected} · من الذاكرة {aiStats.data.stats.cached} · تعذّر التصنيف {aiStats.data.stats.fallback}</div> : null}
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm text-slate-600">
           حالة المراجعة
@@ -139,12 +142,13 @@ export default function TelegramResultsPage() {
         <select
           className="input mt-1 block"
           value={publishState}
-          onChange={(event) => setPublishState(event.target.value as TelegramPublishState | '')}
+          onChange={(event) => { setPublishState(event.target.value as TelegramPublishState | ''); if (event.target.value === 'rejected_by_ai') setReview(''); }}
         >
           <option value="">كل الحالات</option>
           <option value="routed">موجَّه للنشر</option>
           <option value="awaiting_review">بانتظار مراجعة</option>
           <option value="not_routed">لم يُوجَّه</option>
+          <option value="rejected_by_ai">مرفوض بالذكاء الاصطناعي</option>
         </select>
       </label>
 

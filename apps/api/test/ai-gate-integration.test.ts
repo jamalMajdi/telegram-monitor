@@ -1,0 +1,108 @@
+/** Isolated test Postgres and fake Telegram/Bot API; Gemini is mocked, no external calls. */
+import { before, after, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { startTestServer, type TestServer } from './harness.js';
+import { FakeGateway } from './telegram-fakes.js';
+import { FakeBotApiClient, fakeBotToken } from './publish-fakes.js';
+import { PublishScenario } from './publish-scenario.js';
+import type { RoutingService } from '../src/modules/publishing/routingService.js';
+
+let server: TestServer;
+let scenario: PublishScenario;
+let Routing: typeof import('../src/modules/publishing/routingService.js').RoutingService;
+let Store: typeof import('../src/modules/publishing/publishRepository.js').PgPublishStore;
+let Gate: typeof import('../src/modules/publishing/aiGate.js').AiGate;
+const botApi = new FakeBotApiClient();
+before(async () => {
+  const gateway = new FakeGateway();
+  server = await startTestServer({ telegramGateway: gateway, botApiClient: botApi });
+  scenario = new PublishScenario({ server, gateway, botApi, makeToken: fakeBotToken });
+  Routing = (await import('../src/modules/publishing/routingService.js')).RoutingService;
+  Store = (await import('../src/modules/publishing/publishRepository.js')).PgPublishStore;
+  Gate = (await import('../src/modules/publishing/aiGate.js')).AiGate;
+});
+after(async () => { if (server) await server.close(); });
+
+async function setup(text: string) {
+  const h = await scenario.create();
+  const id = await scenario.emit(h, text);
+  // Routing has no candidates yet. Wait for the existing keyword/processing pipeline.
+  for (let i = 0; i < 100; i++) {
+    const r = await server.sql('select state::text from message_identity where id=$1', [id]);
+    if (r.rows[0]?.state === 'processed') break;
+    await new Promise(r => setTimeout(r, 40));
+  }
+  const state = await server.sql('select state::text from message_identity where id=$1', [id]);
+  assert.equal(state.rows[0]?.state, 'processed');
+  await scenario.route(h);
+  return { h, id };
+}
+function service(fetcher: typeof fetch, failMode: 'allow' | 'review', enabled = true): RoutingService {
+  return new Routing({ store: new Store(), enabled: true, aiGate: new Gate({ enabled, apiKey: 'test', model: 'gemini-2.5-flash-lite', timeoutMs: 100, failMode, fetch: fetcher }) });
+}
+const reject: typeof fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ keep: false, category: 'advertiser', confidence: 0.9, reason: 'إعلان خدمة' }) }] } }] }));
+const error: typeof fetch = async () => new Response('', { status: 429 });
+
+it('الرفض يُحفظ بلا تسليم، وتبقى الرسالة الأصلية ويمنع تجاوزه حتى عند تعطيل البوابة', async () => {
+  const text = 'مطلوب مبرمج لخدمة تجريبية';
+  const { h, id } = await setup(text);
+  const svc = service(reject, 'allow');
+  const out = await svc.routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  assert.equal(out.publishState, 'rejected_by_ai');
+  const row = await server.sql(`select i.publish_state, i.ai_decision, i.ai_provider, i.ai_category, c.message_text, (select count(*)::int from deliveries where identity_id=i.id) as deliveries from message_identity i join message_content c on c.identity_id=i.id where i.id=$1`, [id]);
+  assert.equal(row.rows[0]?.ai_decision, 'reject'); assert.equal(row.rows[0]?.ai_provider, 'gemini');
+  assert.equal(row.rows[0]?.message_text, text); assert.equal(row.rows[0]?.deliveries, 0);
+  await service(reject, 'allow', false).routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  const d = await server.sql('select count(*)::int as n from deliveries where identity_id=$1', [id]); assert.equal(d.rows[0]?.n, 0);
+  const detail = await h.api.get(`/api/v1/telegram/results/${id}`);
+  assert.equal(detail.status, 200); assert.equal((detail.body as any).message.aiDecision, 'reject');
+  const list = await h.api.get('/api/v1/telegram/results?publishState=rejected_by_ai');
+  assert.ok((list.body as any).results.some((r: any) => r.identityId === id));
+  const stats = await h.api.get('/api/v1/telegram/results/ai-stats'); assert.equal((stats.body as any).stats.rejected, 1);
+});
+
+it('فشل Gemini في review يفرض تسليم awaiting_review', async () => {
+  const { h, id } = await setup('مطلوب مبرمج لمشروع خاص');
+  const out = await service(error, 'review').routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  assert.equal(out.publishState, 'awaiting_review');
+  const d = await server.sql('select status::text, review::text from deliveries where identity_id=$1', [id]);
+  assert.equal(d.rows[0]?.status, 'awaiting_review'); assert.equal(d.rows[0]?.review, 'pending');
+});
+
+it('فشل Gemini في allow يستخدم المسار المعتاد دون تخطي المراجعة السابقة', async () => {
+  const { h, id } = await setup('مطلوب مبرمج لمشروع تقني');
+  await server.sql("update message_identity set review_state='needs_review' where id=$1", [id]);
+  const out = await service(error, 'allow').routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  assert.equal(out.publishState, 'awaiting_review');
+  const d = await server.sql('select status::text from deliveries where identity_id=$1', [id]); assert.equal(d.rows[0]?.status, 'awaiting_review');
+});
+
+it('تعطيل البوابة يتبع التوجيه الحالي دون أي طلب Gemini', async () => {
+  const { h, id } = await setup('مطلوب مبرمج لتنفيذ خدمة جديدة');
+  let calls = 0;
+  const out = await service(async () => { calls++; throw new Error('unexpected'); }, 'review', false).routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  assert.equal(out.deliveries, 1); assert.equal(calls, 0);
+  const row = await server.sql('select ai_decision from message_identity where id=$1', [id]); assert.equal(row.rows[0]?.ai_decision, null);
+});
+
+it('لا يرسل الرسالة التي لم تصبح مؤهلة للنشر بسبب عدم وجود مسار', async () => {
+  const h = await scenario.create();
+  const id = await scenario.emit(h, 'مطلوب مبرمج لمشروع إضافي');
+  for (let i = 0; i < 100; i++) {
+    const r = await server.sql('select state::text from message_identity where id=$1', [id]);
+    if (r.rows[0]?.state === 'processed') break;
+    await new Promise(r => setTimeout(r, 40));
+  }
+  let calls = 0;
+  const out = await service(async () => { calls++; return reject('', {}); }, 'allow').routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  assert.equal(out.destinations, 0); assert.equal(calls, 0);
+});
+
+it('فشل Gemini في allow يسمح بالنشر فقط عندما لا توجد مراجعة لازمة', async () => {
+  const { h, id } = await setup('مطلوب مبرمج للعمل في مشروع');
+  await server.sql("update message_identity set review_state='none' where id=$1", [id]);
+  const out = await service(error, 'allow').routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  assert.equal(out.publishState, 'routed');
+  const d = await server.sql('select status::text, review::text from deliveries where identity_id=$1', [id]);
+  assert.equal(d.rows[0]?.status, 'queued'); assert.equal(d.rows[0]?.review, 'not_required');
+});

@@ -243,7 +243,7 @@ export class PgMessageProcessingStore implements ProcessingStore {
       await client.query(
         // matched_count تاريخي ولا يُصفَّر: صفوف message_matches هي التي تُحذف (Q12).
         `update message_identity
-            set content_purged_at = now()
+            set content_purged_at = now(), ai_reason = null
           where id = any($1::uuid[])`,
         [ids],
       );

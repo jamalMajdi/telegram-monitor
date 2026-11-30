@@ -32,7 +32,7 @@ export interface ResultListFilter {
   classificationId?: string;
   state?: 'processed' | 'failed' | 'matched';
   /** تصفية بحالة النشر (P4-هـ): الجسر بين المعالجة والنشر في واجهة واحدة. */
-  publishState?: 'not_routed' | 'routed' | 'awaiting_review';
+  publishState?: 'not_routed' | 'routed' | 'awaiting_review' | 'rejected_by_ai';
   limit: number;
   /** وضع التوافق القديم فقط (offset)؛ المسار المعتمد هو المؤشِّر. */
   offset?: number;
@@ -48,6 +48,12 @@ export interface ResultSummaryRow {
   state: string;
   /** حالة النشر (P4-هـ): تُعرض مع حالة المعالجة في القائمة نفسها. */
   publishState: string;
+  aiDecision?: string | null;
+  aiCategory?: string | null;
+  aiProvider?: string | null;
+  aiReason?: string | null;
+  aiLatencyMs?: number | null;
+  aiConfidence?: number | null;
   reviewState: ReviewState;
   receivedAt: string;
   isRepeat: boolean;
@@ -137,6 +143,7 @@ export interface ResultsStore {
 const SUMMARY_COLUMNS = `
   i.id as identity_id, i.source_id, s.title as source_title, s.peer_type::text as peer_type,
   i.state::text as state, i.publish_state, i.review_state::text as review_state,
+  i.ai_decision, i.ai_category, i.ai_provider, i.ai_reason, i.ai_latency_ms, i.ai_confidence,
   i.first_seen_at as received_at, i.is_repeat, i.matched_count, i.contact_count, i.extraction_count,
   coalesce(man.classification_id, auto.classification_id) as classification_id,
   coalesce(man.classification_name, auto.classification_name) as classification_name,
@@ -164,6 +171,12 @@ function toSummary(row: Record<string, unknown>): ResultSummaryRow {
     state: row.state as string,
     publishState: row.publish_state as string,
     reviewState: row.review_state as ReviewState,
+    aiDecision: (row.ai_decision as string | null) ?? null,
+    aiCategory: (row.ai_category as string | null) ?? null,
+    aiProvider: (row.ai_provider as string | null) ?? null,
+    aiReason: (row.ai_reason as string | null) ?? null,
+    aiLatencyMs: row.ai_latency_ms == null ? null : Number(row.ai_latency_ms),
+    aiConfidence: row.ai_confidence == null ? null : Number(row.ai_confidence),
     receivedAt: (row.received_at as Date).toISOString(),
     isRepeat: Boolean(row.is_repeat),
     matchedCount: Number(row.matched_count),

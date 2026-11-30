@@ -177,6 +177,12 @@ export default function TelegramResultDetailPage() {
             </div>
           </section>
 
+          {message.aiDecision ? <section className="card space-y-2 text-sm">
+            <h2 className="font-semibold">قرار الفلترة الذكية</h2>
+            <p>القرار: {message.aiDecision} · التصنيف: {message.aiCategory ?? '—'} · المصدر: {message.aiProvider ?? '—'} · الزمن: {message.aiLatencyMs ?? '—'} ms · الثقة: {confidenceLabel(message.aiConfidence ?? null)}</p>
+            <p>السبب: {message.aiReason ?? '—'}</p>
+            {message.aiDecision === 'reject' ? <p>الرفض لا يُنشئ تسليم نشر؛ المراجعة هنا لا تنشر الرسالة تلقائياً.</p> : null}
+          </section> : null}
           <section className="card space-y-3">
             <h2 className="text-sm font-semibold text-slate-700">المراجعة والتعديل اليدوي</h2>
             {detail.data?.reviewHints && detail.data.reviewHints.length > 0 && message.reviewState === 'needs_review' ? (

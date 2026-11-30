@@ -103,6 +103,12 @@ const envSchema = z.object({
   /** فاصل حذف المحتوى والنتائج المنتهية بالدقائق (سياسة مستقلة عن احتفاظ الهوية). */
   TG_CONTENT_PURGE_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(10080).default(60),
 
+  AI_GATE_ENABLED: booleanish.default('false'),
+  GEMINI_API_KEY: optionalWhenEmpty(z.string().min(1)),
+  GEMINI_MODEL: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/).default('gemini-2.5-flash-lite'),
+  AI_GATE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(6000),
+  AI_GATE_FAIL_MODE: z.enum(['allow', 'review']).default('allow'),
+
   // ── النشر (المرحلة الثالثة — الدفعة 7-أ/7-ب) ─────────────
   // مفتاح تشفير رموز بوتات النشر (AES-256-GCM) بترميز base64 لـ32 بايت، مستقل عن مفتاح الجلسات (Q1).
   TG_BOT_ENC_KEY: optionalWhenEmpty(z.string()),
