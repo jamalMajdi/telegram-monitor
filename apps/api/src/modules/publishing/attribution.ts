@@ -9,7 +9,8 @@
  *   (قد يكون اسم المرسل نفسه رقماً أو يوزر تواصل — لا نكشف ما يجب حجبه).
  * - @username لا يُقبل إلا بنمط تيليجرام الصارم (`[A-Za-z][A-Za-z0-9_]{3,31}`) وإلا يُسقط،
  *   فلا يمكن أن يتسرّب عبره رقم هاتف أو نص حر.
- * - المعرّفات الرقمية أرقام صحيحة فقط ولا تُستخدم إلا للعرض (لا روابط chat داخلي).
+ * - روابط الرسالة مبنية فقط من username آمن أو معرّف نظير رقمي ومعرّف رسالة رقميين؛
+ *   روابط /c/ تتطلب أن يكون المتلقي عضواً في المصدر الخاص.
  */
 import { escapeHtml, htmlVisibleLength } from './publisher.js';
 
@@ -37,6 +38,8 @@ export interface AttributionSource {
   username: string | null;
   /** معرّف النظير الرقمي (bigint كسلسلة). */
   peerId: string | null;
+  /** معرّف رسالة المصدر وليس رسالة الوجهة. */
+  messageId?: string | null;
 }
 
 export interface AttributionSender {
@@ -83,6 +86,18 @@ export function sanitizeNumericId(value: string | number | null | undefined): st
   return DIGITS_PATTERN.test(text) ? text : null;
 }
 
+/** رابط الرسالة الأصلية؛ peerId المخزّن في MTProto موجب وغير مسبوق بـ-100. */
+export function originalMessageUrl(source: AttributionSource, allowPublicUsername = true): string | null {
+  const messageId = source.messageId?.trim() ?? '';
+  if (!/^[1-9]\d{0,19}$/.test(messageId)) return null;
+  const username = allowPublicUsername ? sanitizeUsername(source.username) : null;
+  if (username) return `https://t.me/${username}/${messageId}`;
+  const peer = (source.peerId ?? '').trim();
+  const match = /^(?:-100)?([1-9]\d{0,19})$/.exec(peer);
+  if (!match) return null;
+  return `https://t.me/c/${match[1]}/${messageId}`;
+}
+
 /**
  * يحجب جهة تواصل لو كان الاسم/العنوان نفسه يحتوي رقماً أو يوزر تواصل.
  * يُحقن الكاشف في الاختبارات؛ الافتراضي هو الكاشف الحقيقي.
@@ -116,6 +131,8 @@ function sourceLine(input: AttributionInput, maskName?: NameMasker): Attribution
     const peerId = sanitizeNumericId(input.source.peerId);
     if (peerId) parts.push(`<code>${escapeHtml(peerId)}</code>`);
   }
+  const messageUrl = originalMessageUrl(input.source, input.config.showUsername);
+  if (messageUrl) parts.push(`<a href="${messageUrl}">🔗 الانتقال للرسالة الأصلية</a>`);
   if (parts.length === 0) return null;
   return linkLine([`📣 المصدر: ${parts[0]}`, ...parts.slice(1)]);
 }

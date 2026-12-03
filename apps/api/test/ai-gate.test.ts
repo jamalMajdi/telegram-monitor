@@ -78,10 +78,10 @@ describe('بوابة Gemini بمخرجات محاكاة فقط', () => {
       assert.equal(calls, 4);
     } finally { Date.now = now; }
   });
-  it('تتعطل عند غياب المفتاح أو المفتاح المنطقي دون أي طلب', () => {
+  it('التعطيل الصريح وحده يعطّل البوابة، وغياب المفتاح لا يتجاوزها', () => {
     const mock: typeof fetch = async () => { throw new Error('must not call'); };
     assert.equal(make(mock, 'allow', { enabled: false }).enabled, false);
-    assert.equal(make(mock, 'allow', { apiKey: undefined }).enabled, false);
+    assert.equal(make(mock, 'allow', { apiKey: undefined }).enabled, true);
   });
 });
 
@@ -107,8 +107,9 @@ describe('الاحتياطي Cloudflare بمحاكاة فقط', () => {
     assert.equal(urls.length, 2); assert.match(urls[1]!, /api\.cloudflare\.com/);
     assert.equal(cfBody.messages[1].content, JSON.stringify({ text: input.text, caption: '' }));
     assert.equal(cfBody.response_format.type, 'json_schema');
-    assert.match(cfBody.messages[0].content, /absence and attendance bans/);
-    assert.match(cfBody.messages[0].content, /add\/drop/);
+    assert.match(cfBody.messages[0].content, /DEFAULT REJECT/);
+    assert.match(cfBody.messages[0].content, /attendance bans/);
+    assert.match(cfBody.messages[0].content, /متى الحذف والإضافة والتسجيل/);
   });
   it('يفشل المزودان مع allow ويحفظ رمز كل سبب فقط دون أسرار أو نص', async () => {
     const gate = make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 429 }) : new Response('', { status: 503 }), 'allow', cf);
@@ -121,7 +122,7 @@ describe('الاحتياطي Cloudflare بمحاكاة فقط', () => {
   for (const text of admin) it(`رفض أسئلة إدارية في استجابة مصنّف وهمي: ${text}`, async () => {
     const gate = make(async (_url, init) => {
       const body = JSON.parse(String(init?.body));
-      assert.match(body.systemInstruction.parts[0].text, /Reject ALL general university administrative questions/);
+      assert.match(body.systemInstruction.parts[0].text, /Reject ALL general student questions and administrative inquiries/);
       return envelope(value);
     }, 'allow', cf);
     const result = await gate.classify(example(text)); assert.equal(result.decision, 'reject'); assert.equal(result.category, 'chatter');
@@ -154,4 +155,34 @@ describe('الاحتياطي Cloudflare بمحاكاة فقط', () => {
     result = await make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 500 }) : cfResponse({ ...value, keep: true }), 'review', cf).classify(example('b'));
     assert.equal(result.reason, 'gemini:http_5xx;cloudflare:schema_invalid'); assert.equal(result.decision, 'fallback_review');
   });
+});
+
+describe('تعليمات الرفض الافتراضي للمزودين', () => {
+  it('يرسل للمزودين التعليمات نفسها والأمثلة الإيجابية والسلبية', async () => {
+    let geminiInstruction = ''; let cloudflareInstruction = '';
+    const cf = { cloudflareAccountId: 'test-account', cloudflareApiToken: 'token', cloudflareModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' };
+    const gate = make(async (url, init) => {
+      const b = JSON.parse(String(init?.body));
+      if (String(url).includes('generativelanguage')) { geminiInstruction = b.systemInstruction.parts[0].text; return new Response('', { status: 429 }); }
+      cloudflareInstruction = b.messages[0].content;
+      return new Response(JSON.stringify({ success: true, result: { response: { keep: false, category: 'chatter', confidence: 1, reason: 'رد عام' } } }));
+    }, 'review', cf);
+    assert.equal((await gate.classify(example('اي برسوم'))).decision, 'reject');
+    assert.equal(geminiInstruction, cloudflareInstruction);
+    for (const sample of ['DEFAULT REJECT','أبي أحد يحل لي واجب', 'مدرس خصوصي', 'كم نسبة الغياب والحرمان', 'الحذف والإضافة والتسجيل', 'درجات الفاينل والميد', 'ارسلي ايميل للدكتور', 'اي برسوم', 'التواريخ بالمثبتة', 'عذر طبي بتطبيق صحتي', 'لتغيير التخصص', 'مهمه لتغيير التخصص']) assert.ok(geminiInstruction.includes(sample), `missing instruction: ${sample}`);
+  });
+  for (const [text, category] of [['متى التسجيل؟','chatter'],['ارسلي ايميل للدكتور','chatter'],['عذر طبي بتطبيق صحتي','advertiser'],['لتغيير التخصص','other']] as const) it(`يمرر قرار رفض محاكى: ${category}`, async () => {
+    const gate = make(async () => envelope({ keep:false,category,confidence:.95,reason:'لا يوجد طلب خدمة مباشر' }), 'review');
+    assert.equal((await gate.classify(example(text))).decision, 'reject');
+  });
+});
+
+
+it('غياب مفتاح Gemini لا يتجاوز البوابة: review أو Cloudflare عند توفره', async () => {
+  let calls = 0;
+  const missing = make(async () => { calls++; throw new Error('not expected'); }, 'review', { apiKey: undefined });
+  const review = await missing.classify(example('طلب خدمة مباشر'));
+  assert.equal(review.decision, 'fallback_review'); assert.equal(review.reason, 'gemini:not_configured;cloudflare:not_configured'); assert.equal(calls,0);
+  const cf = make(async url => { calls++; assert.match(String(url),/api\.cloudflare\.com/); return new Response(JSON.stringify({success:true,result:{response:{keep:true,category:'tech_request',confidence:.9,reason:'طلب خدمة'}}})); },'review',{apiKey:undefined,cloudflareAccountId:'test',cloudflareApiToken:'fake',cloudflareModel:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'});
+  assert.equal((await cf.classify(example('أحتاج مبرمج'))).provider,'cloudflare'); assert.equal(calls,1);
 });

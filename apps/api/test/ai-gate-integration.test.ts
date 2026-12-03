@@ -118,3 +118,23 @@ it('يسجل cloudflare في قاعدة البيانات عند فشل Gemini ب
   const row = await server.sql('select ai_provider, ai_decision from message_identity where id=$1', [id]);
   assert.equal(row.rows[0]?.ai_provider, 'cloudflare'); assert.equal(row.rows[0]?.ai_decision, 'reject');
 });
+
+it('فشل Gemini وCloudflare في review يمنع النشر المباشر ويضع التسليم للمراجعة', async () => {
+  const { h, id } = await setup('مطلوب مبرمج لمشروع تقني آخر');
+  const svc = new Routing({ store: new Store(), enabled:true, aiGate:new Gate({enabled:true,apiKey:'test',model:'gemini-3.5-flash-lite',timeoutMs:100,failMode:'review',cloudflareAccountId:'account',cloudflareApiToken:'token',cloudflareModel:'@cf/meta/llama-3.3-70b-instruct-fp8-fast',fetch:async () => new Response('',{status:429})})});
+  const out = await svc.routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
+  assert.equal(out.publishState,'awaiting_review');
+  const d=await server.sql('select status::text,review::text from deliveries where identity_id=$1',[id]);
+  assert.equal(d.rows[0]?.status,'awaiting_review'); assert.equal(d.rows[0]?.review,'pending');
+  const i=await server.sql('select ai_decision,ai_reason from message_identity where id=$1',[id]);
+  assert.equal(i.rows[0]?.ai_decision,'fallback_review'); assert.equal(i.rows[0]?.ai_reason,'gemini:http_429;cloudflare:http_429');
+});
+
+it('بوابة مفعلة بلا مفتاح Gemini لا تتجاوز المراجعة عند غياب المزودين', async () => {
+  const { h, id } = await setup('مطلوب مصمم لمشروع إبداعي');
+  const gate = new Gate({ enabled:true, model:'gemini-3.5-flash-lite', timeoutMs:100, failMode:'review', fetch:async () => {throw new Error('unexpected');} });
+  const out=await new Routing({store:new Store(),enabled:true,aiGate:gate}).routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
+  assert.equal(out.publishState,'awaiting_review');
+  const d=await server.sql('select status::text from deliveries where identity_id=$1',[id]);
+  assert.equal(d.rows[0]?.status,'awaiting_review');
+});

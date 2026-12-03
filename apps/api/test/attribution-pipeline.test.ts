@@ -277,3 +277,20 @@ async function firstFilterId(h: ScenarioHarness): Promise<string> {
   });
   return (created.body as { filter: { id: string } }).filter.id;
 }
+
+it('خطة التسليم تستخدم معرّف رسالة المصدر في الرابط العام والخاص', async () => {
+  const h = await scenario.create();
+  await scenario.route(h);
+  const identityId = await scenario.emit(h, MESSAGE, SENDER);
+  const delivery = await deliveryOf(identityId);
+  const ids = await server.sql<{ message_id: string; peer_id: string; username: string }>(
+    'select mi.telegram_message_id::text as message_id, mi.peer_id::text as peer_id, s.username from message_identity mi join telegram_sources s on s.id=mi.source_id where mi.id=$1', [identityId]);
+  const row = ids.rows[0]!;
+  assert.ok(row.username); await planAndRead(h, delivery.id);
+  let parts = await server.sql<{ text: string }>('select text from delivery_parts where delivery_id=$1 order by part_index', [delivery.id]);
+  assert.ok(parts.rows.some(x => x.text.includes(`href="https://t.me/${row.username}/${row.message_id}"`)), 'الرابط العام يطابق هوية المصدر');
+  await server.sql('update telegram_sources set username=null where id=$1', [h.sourceId]);
+  await planAndRead(h, delivery.id);
+  parts = await server.sql<{ text: string }>('select text from delivery_parts where delivery_id=$1 order by part_index', [delivery.id]);
+  assert.ok(parts.rows.some(x => x.text.includes(`href="https://t.me/c/${row.peer_id}/${row.message_id}"`)), 'الرابط الخاص يستخدم peer_id الخام');
+});

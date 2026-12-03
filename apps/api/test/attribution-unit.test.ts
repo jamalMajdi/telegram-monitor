@@ -304,3 +304,36 @@ describe('هوية المصدر والمرسل — التقاط المرسل م�
     assert.equal(mapped?.sender, null);
   });
 });
+
+describe('رابط الرسالة الأصلية', () => {
+  const src = { title: 'المصدر', username: 'public_group', peerId: '1234567890', messageId: '456' };
+  it('يربط باسم المستخدم العام ومعرّف رسالة المصدر بدقة', () => {
+    const lines = renderAttribution(input({ source: src })).lines;
+    assert.match(lines[0]!.html, /href="https:\/\/t\.me\/public_group\/456"/);
+    assert.match(htmlVisibleText(lines[0]!.html), /الانتقال للرسالة الأصلية/);
+  });
+  it('يربط بالمعرّف الداخلي للمصدر الخاص سواء كان خاماً أو ببـادئة -100', () => {
+    for (const peerId of ['1234567890', '-1001234567890']) {
+      const lines = renderAttribution(input({ source: { ...src, username: null, peerId } })).lines;
+      assert.match(lines[0]!.html, /href="https:\/\/t\.me\/c\/1234567890\/456"/);
+    }
+  });
+  it('لا يحذف 100 من بداية معرّف MTProto الموجب', () => {
+    const lines = renderAttribution(input({ source: { ...src, username: null, peerId: '1001234567890' } })).lines;
+    assert.match(lines[0]!.html, /href="https:\/\/t\.me\/c\/1001234567890\/456"/);
+  });
+  it('يحذف الرابط عند رسالة غير صالحة أو مصدر خاص بلا معرّف آمن', () => {
+    for (const source of [
+      { ...src, messageId: null }, { ...src, messageId: '0' }, { ...src, messageId: '1/evil' },
+      { ...src, username: null, peerId: '-123' }, { ...src, username: null, peerId: '1" onmouseover="evil' },
+    ]) assert.ok(!renderAttribution(input({ source })).lines[0]!.html.includes('الانتقال للرسالة الأصلية'));
+  });
+  it('يحترم إخفاء هوية المصدر وإخفاء اسم المستخدم', () => {
+    assert.deepEqual(renderAttribution(input({ source: src, routeMode: 'off' })).lines, []);
+    const senderOnly = renderAttribution(input({ source: src, routeMode: 'sender' })).lines;
+    assert.ok(!senderOnly.some(x => x.html.includes('الانتقال للرسالة الأصلية')));
+    const hiddenUsername = renderAttribution(input({ source: src, config: { ...DEFAULT_ATTRIBUTION_CONFIG, showUsername: false } })).lines[0]!.html;
+    assert.ok(!hiddenUsername.includes('public_group'));
+    assert.ok(hiddenUsername.includes('https://t.me/c/1234567890/456'));
+  });
+});

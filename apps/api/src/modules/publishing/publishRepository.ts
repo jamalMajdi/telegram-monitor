@@ -281,7 +281,7 @@ export interface AttributionContext {
   /** تجاوز المسار (null = وراثة). */
   routeMode: AttributionMode | null;
   config: AttributionConfig;
-  source: { title: string | null; username: string | null; peerId: string | null };
+  source: { title: string | null; username: string | null; peerId: string | null; messageId?: string | null };
   sender: { id: string | null; username: string | null; displayName: string | null; postAuthor: string | null };
 }
 
@@ -937,6 +937,7 @@ export class PgPublishStore implements PublishStore {
       source_title: string | null;
       source_username: string | null;
       source_peer_id: string | null;
+      source_message_id: string | null;
       attribution_enabled: boolean | null;
       user_attribution_mode: AttributionConfig['mode'] | null;
       attribution_show_username: boolean | null;
@@ -950,7 +951,7 @@ export class PgPublishStore implements PublishStore {
               c.message_text, c.caption, c.retention_expires_at,
               coalesce(man.classification_name, auto.classification_name) as classification_name,
               mi.sender_id::text as sender_id, mi.sender_username, mi.sender_display_name, mi.post_author,
-              src.title as source_title, src.username as source_username, src.peer_id::text as source_peer_id,
+              src.title as source_title, src.username as source_username, mi.peer_id::text as source_peer_id, mi.telegram_message_id::text as source_message_id,
               us.attribution_enabled, us.attribution_mode as user_attribution_mode,
               us.attribution_show_username, us.attribution_show_id
          from deliveries dv
@@ -993,6 +994,7 @@ export class PgPublishStore implements PublishStore {
           title: row.source_title ?? null,
           username: row.source_username ?? null,
           peerId: row.source_peer_id ?? null,
+          messageId: row.source_message_id ?? null,
         },
         sender: {
           id: row.sender_id ?? null,
