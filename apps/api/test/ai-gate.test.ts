@@ -7,7 +7,7 @@ import { contentHash } from '../src/modules/processing/contentTypes.js';
 const fakeKey = 'fake-test-key';
 const example = (text: string) => ({ userId: 'u1', hash: contentHash(text, ''), text, caption: '' });
 const envelope = (v: unknown) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(v) }] } }] }), { status: 200 });
-const make = (fetcher: typeof fetch, mode: 'allow' | 'review' = 'allow', changes: Partial<GateOptions> = {}) =>
+const make = (fetcher: typeof fetch, mode: 'allow' = 'allow', changes: Partial<GateOptions> = {}) =>
   new AiGate({ enabled: true, apiKey: fakeKey, model: 'gemini-2.5-flash-lite', timeoutMs: 100, failMode: mode, fetch: fetcher, ...changes });
 
 describe('بوابة Gemini بمخرجات محاكاة فقط', () => {
@@ -28,22 +28,22 @@ describe('بوابة Gemini بمخرجات محاكاة فقط', () => {
     assert.equal(JSON.parse(payload).contents[0].parts[0].text, JSON.stringify({ text, caption: '' }));
     assert.ok(!payload.includes(fakeKey));
   });
-  for (const status of [429, 500, 503]) for (const mode of ['allow', 'review'] as const) it(`HTTP ${status} مع ${mode}`, async () => {
+  for (const status of [429, 500, 503]) for (const mode of ['allow'] as const) it(`HTTP ${status} مع ${mode}`, async () => {
     const result = await make(async () => new Response('', { status }), mode).classify(example('text'));
-    assert.equal(result.decision, mode === 'allow' ? 'fallback_allow' : 'fallback_review');
+    assert.equal(result.decision, 'fallback_allow');
     assert.equal(result.provider, 'none');
   });
-  for (const mode of ['allow', 'review'] as const) it(`انتهاء المهلة ${mode}`, async () => {
+  for (const mode of ['allow'] as const) it(`انتهاء المهلة ${mode}`, async () => {
     const mock: typeof fetch = async (_url, init) => new Promise((_resolve, reject) => {
       const keepAlive = setInterval(() => {}, 1000);
       init?.signal?.addEventListener('abort', () => { clearInterval(keepAlive); reject(new Error('timeout')); });
     });
-    assert.equal((await make(mock, mode).classify(example('timeout'))).decision, mode === 'allow' ? 'fallback_allow' : 'fallback_review');
+    assert.equal((await make(mock, mode).classify(example('timeout'))).decision, 'fallback_allow');
   });
   for (const value of ['invalid', { keep: true }, { keep: true, category: 'advertiser', confidence: 1, reason: 'x' }]) it('استجابة ناقصة أو غير صالحة تستخدم سياسة الفشل', async () => {
     const body = typeof value === 'string' ? value : JSON.stringify(value);
     const mock: typeof fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: body }] } }] }));
-    assert.equal((await make(mock, 'review').classify(example('bad'))).decision, 'fallback_review');
+    assert.equal((await make(mock, 'allow').classify(example('bad'))).decision, 'fallback_allow');
   });
   it('انقطاع الاتصال لا يكشف الخطأ ويستخدم نمط الفشل', async () => {
     const result = await make(async () => { throw new Error(fakeKey); }).classify(example('offline'));
@@ -152,8 +152,8 @@ describe('الاحتياطي Cloudflare بمحاكاة فقط', () => {
   it('يتعامل مع JSON نصي من Cloudflare ويرفض قيمة تخالف المخطط', async () => {
     let result = await make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 500 }) : cfResponse(JSON.stringify(value)), 'allow', cf).classify(example('a'));
     assert.equal(result.provider, 'cloudflare'); assert.equal(result.decision, 'reject');
-    result = await make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 500 }) : cfResponse({ ...value, keep: true }), 'review', cf).classify(example('b'));
-    assert.equal(result.reason, 'gemini:http_5xx;cloudflare:schema_invalid'); assert.equal(result.decision, 'fallback_review');
+    result = await make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 500 }) : cfResponse({ ...value, keep: true }), 'allow', cf).classify(example('b'));
+    assert.equal(result.reason, 'gemini:http_5xx;cloudflare:schema_invalid'); assert.equal(result.decision, 'fallback_allow');
   });
 });
 
@@ -166,23 +166,23 @@ describe('تعليمات الرفض الافتراضي للمزودين', () => 
       if (String(url).includes('generativelanguage')) { geminiInstruction = b.systemInstruction.parts[0].text; return new Response('', { status: 429 }); }
       cloudflareInstruction = b.messages[0].content;
       return new Response(JSON.stringify({ success: true, result: { response: { keep: false, category: 'chatter', confidence: 1, reason: 'رد عام' } } }));
-    }, 'review', cf);
+    }, 'allow', cf);
     assert.equal((await gate.classify(example('اي برسوم'))).decision, 'reject');
     assert.equal(geminiInstruction, cloudflareInstruction);
     for (const sample of ['DEFAULT REJECT','أبي أحد يحل لي واجب', 'مدرس خصوصي', 'كم نسبة الغياب والحرمان', 'الحذف والإضافة والتسجيل', 'درجات الفاينل والميد', 'ارسلي ايميل للدكتور', 'اي برسوم', 'التواريخ بالمثبتة', 'عذر طبي بتطبيق صحتي', 'لتغيير التخصص', 'مهمه لتغيير التخصص']) assert.ok(geminiInstruction.includes(sample), `missing instruction: ${sample}`);
   });
   for (const [text, category] of [['متى التسجيل؟','chatter'],['ارسلي ايميل للدكتور','chatter'],['عذر طبي بتطبيق صحتي','advertiser'],['لتغيير التخصص','other']] as const) it(`يمرر قرار رفض محاكى: ${category}`, async () => {
-    const gate = make(async () => envelope({ keep:false,category,confidence:.95,reason:'لا يوجد طلب خدمة مباشر' }), 'review');
+    const gate = make(async () => envelope({ keep:false,category,confidence:.95,reason:'لا يوجد طلب خدمة مباشر' }), 'allow');
     assert.equal((await gate.classify(example(text))).decision, 'reject');
   });
 });
 
 
-it('غياب مفتاح Gemini لا يتجاوز البوابة: review أو Cloudflare عند توفره', async () => {
+it('غياب مفتاح Gemini لا يتجاوز البوابة: allow أو Cloudflare عند توفره', async () => {
   let calls = 0;
-  const missing = make(async () => { calls++; throw new Error('not expected'); }, 'review', { apiKey: undefined });
+  const missing = make(async () => { calls++; throw new Error('not expected'); }, 'allow', { apiKey: undefined });
   const review = await missing.classify(example('طلب خدمة مباشر'));
-  assert.equal(review.decision, 'fallback_review'); assert.equal(review.reason, 'gemini:not_configured;cloudflare:not_configured'); assert.equal(calls,0);
-  const cf = make(async url => { calls++; assert.match(String(url),/api\.cloudflare\.com/); return new Response(JSON.stringify({success:true,result:{response:{keep:true,category:'tech_request',confidence:.9,reason:'طلب خدمة'}}})); },'review',{apiKey:undefined,cloudflareAccountId:'test',cloudflareApiToken:'fake',cloudflareModel:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'});
+  assert.equal(review.decision, 'fallback_allow'); assert.equal(review.reason, 'gemini:not_configured;cloudflare:not_configured'); assert.equal(calls,0);
+  const cf = make(async url => { calls++; assert.match(String(url),/api\.cloudflare\.com/); return new Response(JSON.stringify({success:true,result:{response:{keep:true,category:'tech_request',confidence:.9,reason:'طلب خدمة'}}})); },'allow',{apiKey:undefined,cloudflareAccountId:'test',cloudflareApiToken:'fake',cloudflareModel:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'});
   assert.equal((await cf.classify(example('أحتاج مبرمج'))).provider,'cloudflare'); assert.equal(calls,1);
 });

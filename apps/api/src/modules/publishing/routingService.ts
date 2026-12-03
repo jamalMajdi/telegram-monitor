@@ -84,7 +84,7 @@ export class RoutingService {
     const ai = this.deps.aiGate?.enabled ? await classifyEligible(this.deps.aiGate, input.userId, input.identityId) : null;
     const plan = planDeliveries(candidates, {
       resolvedTemplateId: context.resolvedTemplateId,
-      messageNeedsReview: context.reviewState === 'needs_review' || ai?.decision === 'fallback_review',
+      messageNeedsReview: context.reviewState === 'needs_review',
     });
 
     const createdIds: string[] = [];
@@ -99,8 +99,7 @@ export class RoutingService {
         const existing = await client.query('select 1 from deliveries where identity_id=$1 and user_id=$2 limit 1', [input.identityId, input.userId]);
         if (existing.rowCount) return { created: 0, reviewRequested: 0, publishState: context.reviewState === 'needs_review' ? 'awaiting_review' as const : 'routed' as const };
         await client.query(`update message_identity set ai_decision=$3, ai_category=$4, ai_provider=$5, ai_reason=$6, ai_latency_ms=$7, ai_confidence=$8,
-          publish_state=case when $3='reject' then 'rejected_by_ai' else publish_state end,
-          review_state=case when $3='fallback_review' and review_state='none' then 'needs_review'::message_review_state else review_state end
+          publish_state=case when $3='reject' then 'rejected_by_ai' else publish_state end
           where id=$1 and user_id=$2`, [input.identityId, input.userId, ai.decision, ai.category, ai.provider, ai.reason, ai.latencyMs, ai.confidence]);
         if (ai.decision === 'reject') return { created: 0, reviewRequested: 0, publishState: 'rejected_by_ai' as const };
       }

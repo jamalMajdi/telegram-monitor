@@ -110,7 +110,7 @@ const envSchema = z.object({
   CLOUDFLARE_AI_MODEL: z.preprocess(v => v === '' ? undefined : v, z.string().regex(/^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/).default('@cf/meta/llama-3.3-70b-instruct-fp8-fast')),
   GEMINI_MODEL: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/).default('gemini-2.5-flash-lite'),
   AI_GATE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(6000),
-  AI_GATE_FAIL_MODE: z.enum(['allow', 'review']).default('allow'),
+  AI_GATE_FAIL_MODE: z.literal('allow').default('allow'),
 
   // ── النشر (المرحلة الثالثة — الدفعة 7-أ/7-ب) ─────────────
   // مفتاح تشفير رموز بوتات النشر (AES-256-GCM) بترميز base64 لـ32 بايت، مستقل عن مفتاح الجلسات (Q1).

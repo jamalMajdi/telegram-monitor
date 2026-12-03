@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { query } from '../../db/pool.js';
 import { logger } from '../../lib/logger.js';
 import { detectContacts } from '../processing/extraction/contactDetector.js';
+import { evaluateSmartFunnel } from './smartFunnel.js';
 
 const responseSchema = z.object({
   keep: z.boolean(),
@@ -18,15 +19,15 @@ class GateFailure extends Error {
   constructor(readonly code: FailureCode) { super(code); }
 }
 export interface GateDecision {
-  decision: 'keep' | 'reject' | 'fallback_allow' | 'fallback_review';
-  provider: 'gemini' | 'cloudflare' | 'cache' | 'none';
+  decision: 'keep' | 'reject' | 'fallback_allow';
+  provider: 'gemini' | 'cloudflare' | 'cache' | 'rules' | 'none';
   category: Classification['category'] | null;
   confidence: number | null;
   reason: string;
   latencyMs: number;
 }
 export interface GateOptions {
-  enabled: boolean; apiKey?: string | undefined; model: string; timeoutMs: number; failMode: 'allow' | 'review';
+  enabled: boolean; apiKey?: string | undefined; model: string; timeoutMs: number; failMode: 'allow';
   cloudflareAccountId?: string | undefined; cloudflareApiToken?: string | undefined; cloudflareModel?: string | undefined;
   fetch?: typeof fetch;
 }
@@ -55,7 +56,7 @@ export class AiGate {
 
   async classify(input: { userId: string; hash: string; text: string; caption: string }): Promise<GateDecision> {
     const start = Date.now();
-    const fallback = (reason: string): GateDecision => ({ decision: this.options.failMode === 'review' ? 'fallback_review' : 'fallback_allow', provider: 'none', category: null, confidence: null, reason, latencyMs: Date.now() - start });
+    const fallback = (reason: string): GateDecision => ({ decision: 'fallback_allow', provider: 'none', category: null, confidence: null, reason, latencyMs: Date.now() - start });
     if (!this.enabled) return fallback('gemini:not_configured'); // Caller bypasses gate when disabled.
     const key = `${input.userId}:${this.options.model}:${this.options.cloudflareModel ?? ''}:${input.hash}`;
     const cached = this.cache.get(key);
@@ -151,6 +152,10 @@ export async function classifyEligible(gate: AiGate, userId: string, identityId:
   const r = await query<{ content_hash: string; message_text: string | null; caption: string | null }>(
     `select c.content_hash, c.message_text, c.caption from message_content c join message_identity i on i.id=c.identity_id where i.user_id=$1 and i.id=$2 and c.retention_expires_at > now()`, [userId, identityId]);
   const row = r.rows[0];
-  if (!row) return { decision: 'fallback_review', provider: 'none', category: null, confidence: null, reason: 'المحتوى غير متاح', latencyMs: 0 };
-  return gate.classify({ userId, hash: row.content_hash, text: row.message_text ?? '', caption: row.caption ?? '' });
+  if (!row) return { decision: 'fallback_allow', provider: 'none', category: null, confidence: null, reason: 'content_unavailable', latencyMs: 0 };
+  const text = row.message_text ?? '', caption = row.caption ?? '';
+  const started = Date.now();
+  const result = evaluateSmartFunnel({ text, caption });
+  if (result.route !== 'ai') return { decision: result.route, provider: 'rules', category: result.category, confidence: null, reason: result.reason, latencyMs: Date.now() - started };
+  return gate.classify({ userId, hash: row.content_hash, text, caption });
 }
