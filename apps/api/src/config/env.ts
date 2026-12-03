@@ -105,6 +105,9 @@ const envSchema = z.object({
 
   AI_GATE_ENABLED: booleanish.default('false'),
   GEMINI_API_KEY: optionalWhenEmpty(z.string().min(1)),
+  CLOUDFLARE_ACCOUNT_ID: optionalWhenEmpty(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)),
+  CLOUDFLARE_API_TOKEN: optionalWhenEmpty(z.string().min(1)),
+  CLOUDFLARE_AI_MODEL: z.preprocess(v => v === '' ? undefined : v, z.string().regex(/^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/).default('@cf/meta/llama-3.3-70b-instruct-fp8-fast')),
   GEMINI_MODEL: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/).default('gemini-2.5-flash-lite'),
   AI_GATE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(6000),
   AI_GATE_FAIL_MODE: z.enum(['allow', 'review']).default('allow'),

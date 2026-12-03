@@ -106,3 +106,15 @@ it('فشل Gemini في allow يسمح بالنشر فقط عندما لا توج
   const d = await server.sql('select status::text, review::text from deliveries where identity_id=$1', [id]);
   assert.equal(d.rows[0]?.status, 'queued'); assert.equal(d.rows[0]?.review, 'not_required');
 });
+
+it('يسجل cloudflare في قاعدة البيانات عند فشل Gemini بحد الطلبات', async () => {
+  const { h, id } = await setup('مطلوب مبرمج لخدمة مهمة جديدة');
+  const fetcher: typeof fetch = async url => String(url).includes('generativelanguage')
+    ? new Response('', { status: 429 })
+    : new Response(JSON.stringify({ success: true, result: { response: { keep: false, category: 'chatter', confidence: .9, reason: 'سؤال إداري' } } }));
+  const svc = new Routing({ store: new Store(), enabled: true, aiGate: new Gate({ enabled: true, apiKey: 'test', model: 'gemini-3.5-flash-lite', timeoutMs: 100, failMode: 'allow', cloudflareAccountId: 'account', cloudflareApiToken: 'token', cloudflareModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', fetch: fetcher }) });
+  const out = await svc.routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
+  assert.equal(out.publishState, 'rejected_by_ai');
+  const row = await server.sql('select ai_provider, ai_decision from message_identity where id=$1', [id]);
+  assert.equal(row.rows[0]?.ai_provider, 'cloudflare'); assert.equal(row.rows[0]?.ai_decision, 'reject');
+});

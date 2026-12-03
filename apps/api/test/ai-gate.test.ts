@@ -84,3 +84,74 @@ describe('بوابة Gemini بمخرجات محاكاة فقط', () => {
     assert.equal(make(mock, 'allow', { apiKey: undefined }).enabled, false);
   });
 });
+
+describe('الاحتياطي Cloudflare بمحاكاة فقط', () => {
+  const cf = { cloudflareAccountId: 'test-account', cloudflareApiToken: 'test-cf-token', cloudflareModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' };
+  const value = { keep: false, category: 'chatter', confidence: .96, reason: 'سؤال إداري' };
+  const cfResponse = (response: unknown) => new Response(JSON.stringify({ success: true, result: { response } }), { status: 200 });
+  it('429 ينتقل إلى Cloudflare ويحفظ المزود ويشارك الطلب ويخزن الناجح', async () => {
+    const urls: string[] = []; let cfBody: any;
+    const gate = make(async (url, init) => {
+      urls.push(String(url));
+      if (String(url).includes('generativelanguage')) return new Response('', { status: 429 });
+      cfBody = JSON.parse(String(init?.body));
+      assert.equal((init?.headers as Record<string,string>).authorization, 'Bearer test-cf-token');
+      await new Promise(r => setTimeout(r, 10));
+      return cfResponse(value);
+    }, 'allow', cf);
+    const input = example('متى الحذف والإضافة؟');
+    const pair = await Promise.all([gate.classify(input), gate.classify(input)]);
+    assert.deepEqual(pair.map(x => x.provider).sort(), ['cache', 'cloudflare']);
+    assert.equal(pair[0]?.decision, 'reject');
+    assert.equal((await gate.classify(input)).provider, 'cache');
+    assert.equal(urls.length, 2); assert.match(urls[1]!, /api\.cloudflare\.com/);
+    assert.equal(cfBody.messages[1].content, JSON.stringify({ text: input.text, caption: '' }));
+    assert.equal(cfBody.response_format.type, 'json_schema');
+    assert.match(cfBody.messages[0].content, /absence and attendance bans/);
+    assert.match(cfBody.messages[0].content, /add\/drop/);
+  });
+  it('يفشل المزودان مع allow ويحفظ رمز كل سبب فقط دون أسرار أو نص', async () => {
+    const gate = make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 429 }) : new Response('', { status: 503 }), 'allow', cf);
+    const result = await gate.classify(example('نص خاص'));
+    assert.equal(result.decision, 'fallback_allow'); assert.equal(result.provider, 'none');
+    assert.equal(result.reason, 'gemini:http_429;cloudflare:http_5xx');
+    assert.ok(!JSON.stringify(result).includes('نص خاص')); assert.ok(!JSON.stringify(result).includes(cf.cloudflareApiToken));
+  });
+  const admin = ['كم نسبة الغياب والحرمان؟', 'متى الحذف والإضافة؟'];
+  for (const text of admin) it(`رفض أسئلة إدارية في استجابة مصنّف وهمي: ${text}`, async () => {
+    const gate = make(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.match(body.systemInstruction.parts[0].text, /Reject ALL general university administrative questions/);
+      return envelope(value);
+    }, 'allow', cf);
+    const result = await gate.classify(example(text)); assert.equal(result.decision, 'reject'); assert.equal(result.category, 'chatter');
+  });
+  for (const [label, response, expected] of [
+    ['invalid JSON', new Response('{'), 'invalid_json'],
+    ['invalid model JSON', envelope('{broken'), 'schema_invalid'],
+    ['schema', envelope({ keep: true }), 'schema_invalid'],
+    ['4xx', new Response('', { status: 403 }), 'http_4xx'],
+  ] as const) it(`يصنف فشل ${label}`, async () => {
+    const result = await make(async () => response, 'allow').classify(example('failure'));
+    assert.equal(result.reason, `gemini:${expected};cloudflare:not_configured`);
+  });
+  it('يصنف JSON غير صالح داخل النص', async () => {
+    const gate = make(async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{invalid' }] } }] })));
+    assert.equal((await gate.classify(example('invalid'))).reason, 'gemini:invalid_json;cloudflare:not_configured');
+  });
+  it('فشل الشبكة والمهلة لا يكشفان الأخطاء', async () => {
+    const network = make(async () => { throw new Error('secret text'); }, 'allow', cf);
+    assert.equal((await network.classify(example('x'))).reason, 'gemini:network_error;cloudflare:network_error');
+    const timeout: typeof fetch = async (_url, init) => new Promise((_r, reject) => {
+      const keepAlive = setInterval(() => {}, 1000);
+      init?.signal?.addEventListener('abort', () => { clearInterval(keepAlive); reject(new Error('secret text')); });
+    });
+    assert.equal((await make(timeout, 'allow', cf).classify(example('x'))).reason, 'gemini:timeout;cloudflare:timeout');
+  });
+  it('يتعامل مع JSON نصي من Cloudflare ويرفض قيمة تخالف المخطط', async () => {
+    let result = await make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 500 }) : cfResponse(JSON.stringify(value)), 'allow', cf).classify(example('a'));
+    assert.equal(result.provider, 'cloudflare'); assert.equal(result.decision, 'reject');
+    result = await make(async url => String(url).includes('generativelanguage') ? new Response('', { status: 500 }) : cfResponse({ ...value, keep: true }), 'review', cf).classify(example('b'));
+    assert.equal(result.reason, 'gemini:http_5xx;cloudflare:schema_invalid'); assert.equal(result.decision, 'fallback_review');
+  });
+});
