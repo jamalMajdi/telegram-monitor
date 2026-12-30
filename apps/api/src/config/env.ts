@@ -30,6 +30,8 @@ const envSchema = z.object({
 
   // سقوف احتفاظ عالمية: تخصيص المستخدم/النظام الأقصر يبقى محترماً.
   RETENTION_CONTENT_MAX_HOURS: z.coerce.number().int().min(1).max(2160).default(48),
+  RETENTION_AWAITING_REVIEW_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
+  DEDUP_WINDOW_DAYS: z.coerce.number().int().min(1).max(14).default(7),
   RETENTION_DELIVERY_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
   RETENTION_ERROR_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
   RETENTION_AUDIT_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
@@ -118,6 +120,7 @@ const envSchema = z.object({
   CLOUDFLARE_API_TOKEN: optionalWhenEmpty(z.string().min(1)),
   CLOUDFLARE_AI_MODEL: z.preprocess(v => v === '' ? undefined : v, z.string().regex(/^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/).default('@cf/meta/llama-3.3-70b-instruct-fp8-fast')),
   GEMINI_MODEL: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/).default('gemini-2.5-flash-lite'),
+  AI_GATE_TOTAL_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(8000),
   AI_GATE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(6000),
   AI_GATE_FAIL_MODE: z.literal('allow').default('allow'),
 

@@ -62,7 +62,7 @@ it('الرفض يُحفظ بلا تسليم، وتبقى الرسالة الأص
 });
 
 it('فشل Gemini في allow يسلك المسار العادي بلا مراجعة بوابة', async () => {
-  const { h, id } = await setup('مبرمج لخدمة خاصة جديدة');
+  const { h, id } = await setup('أبغى برمجة موقع لخدمة خاصة جديدة');
   const out = await service(error, 'allow').routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
   assert.equal(out.publishState, 'routed');
   const d = await server.sql('select status::text, review::text from deliveries where identity_id=$1', [id]);
@@ -70,7 +70,7 @@ it('فشل Gemini في allow يسلك المسار العادي بلا مراج�
 });
 
 it('فشل Gemini في allow يستخدم المسار المعتاد دون تخطي المراجعة السابقة', async () => {
-  const { h, id } = await setup('مبرمج لخدمة خاصة جديدة');
+  const { h, id } = await setup('أبغى برمجة موقع لخدمة خاصة جديدة');
   await server.sql("update message_identity set review_state='needs_review' where id=$1", [id]);
   const out = await service(error, 'allow').routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
   assert.equal(out.publishState, 'awaiting_review');
@@ -99,7 +99,7 @@ it('لا يرسل الرسالة التي لم تصبح مؤهلة للنشر ب
 });
 
 it('فشل Gemini في allow يسمح بالنشر فقط عندما لا توجد مراجعة لازمة', async () => {
-  const { h, id } = await setup('مبرمج لخدمة خاصة جديدة');
+  const { h, id } = await setup('أبغى برمجة موقع لخدمة خاصة جديدة');
   await server.sql("update message_identity set review_state='none' where id=$1", [id]);
   const out = await service(error, 'allow').routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
   assert.equal(out.publishState, 'routed');
@@ -120,7 +120,7 @@ it('يسجل cloudflare في قاعدة البيانات عند فشل Gemini ب
 });
 
 it('فشل Gemini وCloudflare في allow لا يطلب المراجعة', async () => {
-  const { h, id } = await setup('مبرمج لخدمة خاصة جديدة آخر');
+  const { h, id } = await setup('أبغى برمجة موقع لخدمة خاصة جديدة آخر');
   const svc = new Routing({ store: new Store(), enabled:true, aiGate:new Gate({enabled:true,apiKey:'test',model:'gemini-3.5-flash-lite',timeoutMs:100,failMode:'allow',cloudflareAccountId:'account',cloudflareApiToken:'token',cloudflareModel:'@cf/meta/llama-3.3-70b-instruct-fp8-fast',fetch:async () => new Response('',{status:429})})});
   const out = await svc.routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
   assert.equal(out.publishState,'routed');
@@ -131,7 +131,7 @@ it('فشل Gemini وCloudflare في allow لا يطلب المراجعة', async
 });
 
 it('بوابة مفعلة بلا مفتاح Gemini تطبق allow عند غياب المزودين', async () => {
-  const { h, id } = await setup('مبرمج لخدمة خاصة جديدة');
+  const { h, id } = await setup('أبغى برمجة موقع لخدمة خاصة جديدة');
   const gate = new Gate({ enabled:true, model:'gemini-3.5-flash-lite', timeoutMs:100, failMode:'allow', fetch:async () => {throw new Error('unexpected');} });
   const out=await new Routing({store:new Store(),enabled:true,aiGate:gate}).routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
   assert.equal(out.publishState,'routed');
@@ -160,11 +160,19 @@ it('طلب صريح مرتفع يقبل قواعدياً دون Gemini أو Clou
   assert.equal(calls,0);assert.equal(out.publishState,'routed');
   const r=await server.sql('select ai_provider,ai_decision,ai_reason from message_identity where id=$1',[id]);assert.equal(r.rows[0]?.ai_provider,'rules');assert.equal(r.rows[0]?.ai_decision,'keep');assert.match(r.rows[0]?.ai_reason,/^rules:high_score:/);
 });
-it('محتوى منتهي الصلاحية لا يرسل للمراجعة من البوابة', async () => {
+it('محتوى منتهي الصلاحية لا يسمح بالمرور التلقائي', async () => {
   const {h,id}=await setup('مبرمج لخدمة خاصة جديدة');
   await server.sql("update message_content set retention_expires_at=now()-interval '1 second' where identity_id=$1",[id]);
   const out=await service(error,'allow').routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
-  assert.equal(out.publishState,'routed');
+  assert.equal(out.publishState,'awaiting_review');
   const i=await server.sql('select ai_decision,ai_reason from message_identity where id=$1',[id]);
   assert.equal(i.rows[0]?.ai_decision,'fallback_allow');assert.equal(i.rows[0]?.ai_reason,'content_unavailable');
+});
+
+it('فشل المزود لرسالة بلا نية واضحة لا يسمح بالنشر التلقائي', async () => {
+  const {h,id}=await setup('مبرمج لخدمة خاصة جديدة');
+  await server.sql("update message_identity set review_state='none' where id=$1", [id]);
+  const out=await service(error,'allow').routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
+  assert.equal(out.publishState,'awaiting_review');
+  assert.equal((await server.sql('select status::text from deliveries where identity_id=$1',[id])).rows[0]?.status,'awaiting_review');
 });

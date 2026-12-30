@@ -186,3 +186,20 @@ it('غياب مفتاح Gemini لا يتجاوز البوابة: allow أو Clou
   const cf = make(async url => { calls++; assert.match(String(url),/api\.cloudflare\.com/); return new Response(JSON.stringify({success:true,result:{response:{keep:true,category:'tech_request',confidence:.9,reason:'طلب خدمة'}}})); },'allow',{apiKey:undefined,cloudflareAccountId:'test',cloudflareApiToken:'fake',cloudflareModel:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'});
   assert.equal((await cf.classify(example('أحتاج مبرمج'))).provider,'cloudflare'); assert.equal(calls,1);
 });
+
+
+it('السقف الإجمالي يشمل المزودين حتى مع قارئ أو fetch لا يستجيب للإلغاء', async () => {
+  const providers: string[] = [];
+  const gate = make(async (url) => {
+    providers.push(String(url).includes('generativelanguage') ? 'gemini' : 'cloudflare');
+    if (providers.length === 1) { await new Promise(r => setTimeout(r, 50)); return new Response('', {status: 429}); }
+    return new Promise<Response>(() => {}); // deliberately ignores AbortSignal
+  }, 'allow', { timeoutMs: 1000, totalTimeoutMs: 150, cloudflareAccountId: 'test', cloudflareApiToken: 'test', cloudflareModel: 'test' });
+  const started = performance.now();
+  const result = await gate.classify(example('أحتاج برمجة موقع خاص'));
+  const elapsed = performance.now() - started;
+  assert.deepEqual(providers, ['gemini', 'cloudflare']);
+  assert.equal(result.decision, 'fallback_allow');
+  assert.equal(result.reason, 'total_timeout');
+  assert.ok(elapsed >= 100 && elapsed < 700, `elapsed ${elapsed}ms`);
+});

@@ -109,11 +109,30 @@ export class PgRetentionStore {
     return Math.trunc(parsed);
   }
 
-  /**
-   * حذف التسليمات المنتهية لكل مستخدم بحسب `user_settings.delivery_retention_days`.
-   * لا يُحذف تسليم حيّ (مراجعة/طابور/إرسال) مهما طال عمره.
-   */
+  /** Expire abandoned review deliveries and orphaned review identities in bounded batches.
+   * Lock identity first as in routing; re-check delivery status after any concurrent approval. */
+  async purgeExpiredReviews(): Promise<number> {
+    return withTransaction(async (client) => {
+      const candidates = await client.query<{ id: string }>(`select i.id from message_identity i
+        where (exists (select 1 from deliveries d where d.identity_id=i.id
+                       and d.status='awaiting_review' and d.updated_at < now() - make_interval(days => $1::int))
+          or (i.publish_state='awaiting_review' and i.review_started_at < now() - make_interval(days => $1::int)
+              and not exists (select 1 from deliveries d where d.identity_id=i.id)))
+        order by i.first_seen_at limit 500 for update of i skip locked`, [env.RETENTION_AWAITING_REVIEW_DAYS]);
+      if (!candidates.rows.length) return 0;
+      const ids = candidates.rows.map((row) => row.id);
+      const deleted = await client.query(`delete from deliveries d where d.identity_id=any($1::uuid[])
+        and d.status='awaiting_review' and d.updated_at < now() - make_interval(days => $2::int)`, [ids, env.RETENTION_AWAITING_REVIEW_DAYS]);
+      const cleared = await client.query(`update message_identity i set publish_state='not_routed', review_state='none'
+        where i.id=any($1::uuid[]) and i.publish_state='awaiting_review'
+          and not exists (select 1 from deliveries d where d.identity_id=i.id)`, [ids]);
+      return (deleted.rowCount ?? 0) + (cleared.rowCount ?? 0);
+    });
+  }
+
+  /** Regular cleanup preserves queued/sending deliveries, and also expires stale reviews. */
   async purgeExpiredDeliveries(): Promise<number> {
+    const expiredReviews = await this.purgeExpiredReviews();
     const res = await query<{ total: number }>(
       `with removed as (
          delete from deliveries d using user_settings s
@@ -125,7 +144,7 @@ export class PgRetentionStore {
        select count(*)::int as total from removed`,
       [env.RETENTION_DELIVERY_MAX_DAYS],
     );
-    return Number(res.rows[0]?.total ?? 0);
+    return expiredReviews + Number(res.rows[0]?.total ?? 0);
   }
 
   /** حتى المعلّق يُحذف بعد المدة، لكن لا نلمس رسالة ذات حيازة نشطة. */

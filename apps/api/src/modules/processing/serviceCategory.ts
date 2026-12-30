@@ -18,7 +18,9 @@ const GRADUATION = /مشروع(?:ات)?\s+(?:ال)?تخرج/u;
 const THEORY = word('نظري(?:ة|ه)?|اكاديمي(?:ة|ه)?|theoretical|academic');
 const NEGATED_SERVICE = /(?:لا|ليس|ليست|غير|بدون|دون|not|without)\s+(?:(?:اريد|نريد|احتاج|ابغي|مطلوب|اي|a|to)\s+){0,2}(?:برمج|تطوير|تنفيذ|تصميم|انشاء|اصلاح|موقع|تطبيق|نظام|سكربت|كود|بحث|تقرير|واجب|program|develop|build|research)/u;
 const OFFER = /(?:اقدم|نقدم|نوفر|متوفر لدينا|اعرض خدمات|خدماتنا|لدي خبرة|انا مبرمج|مبرمج محترف|نبرمج|نصمم|our services|i offer)/u;
-const REQUEST = word('مطلوب|احتاج|ابغي|اريد|نحتاج|ارغب|need|needed|want|looking');
+const REQUEST = word('(?:و|ف)?(?:مطلوب|احتاج|محتاج(?:ه|ة)?|ابغي|ابغا|ابي|اريد|نحتاج|ارغب|ابحث عن|مين يسوي|مين يحل|مين يشرح|احد يساعدني|need|needed|want|looking for)');
+// These are provider offers or promotional calls, not requests from a customer.
+const PROMOTION = /(?:(?:بيع|نوفر|متوفر|للبيع).{0,32}اشتراكات|اشتراكات.{0,32}(?:للبيع|جاهزه|اسعار)|متوفر حسابات|حسابات جاهزه|دوره مجانيه|دورة مجانية|مدرب(?: بمجال| قواعد| برمج)|شوفوا الفيديو|شاهدوا مشروعي|شاركونا رايكم|instant (?:bot|delivery)|reseller api|flash deals|auto.delivery bot|official full catalog)/u;
 
 /** تنفيذ فعلي يتقدّم على الدراسة؛ ذكر التقنية كموضوع لبحث لا يعني تنفيذها. */
 export function classifyServiceCategory(text: string, caption = ''): ServiceCategory {
@@ -27,8 +29,10 @@ export function classifyServiceCategory(text: string, caption = ''): ServiceCate
   const object = OBJECT.test(value);
   const academic = ACADEMIC.test(value) || GRADUATION.test(value);
   const programmer = PROGRAMMER.test(value);
+  if (OFFER.test(value) || PROMOTION.test(value)) return 'unrelated';
   if (!object && !academic && !programmer && !ACTION.test(value)) return 'unrelated';
-  if (NEGATED_SERVICE.test(value) || (OFFER.test(value) && !REQUEST.test(value))) return 'awaiting_review';
+  if (NEGATED_SERVICE.test(value)) return 'awaiting_review';
+  if (!REQUEST.test(value)) return 'unrelated';
   const about = ABOUT.exec(value);
   // Subject after "عن" does not become an implementation request. A separate,
   // explicit request in the remainder can still override the academic output.

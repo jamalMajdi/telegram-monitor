@@ -92,7 +92,26 @@ describe('سياسات الاحتفاظ (Q23)', () => {
     const gone = await server.sql('select 1 from deliveries where id = $1', [stale.rows[0]!.id]);
     assert.equal(gone.rowCount, 0, 'التسليم المنتهي يُحذف');
     const kept = await server.sql('select 1 from deliveries where id = $1', [live.rows[0]!.id]);
-    assert.equal(kept.rowCount, 1, 'التسليم الحيّ لا يُحذف مهما طال عمره');
+    assert.equal(kept.rowCount, 1, 'المراجعة التي تغيرت حالتها مؤخراً تبقى');
+  });
+
+  it('ينتهي انتظار المراجعة بعد 7 أيام ويحمي الحديثة والطابور وينظف حالة المراجعة بلا تسليم', async () => {
+    const h = await scenario.create();
+    const rows = await server.sql(`insert into message_identity (user_id,source_id,account_id,peer_type,peer_id,telegram_message_id,first_seen_at,publish_state,review_state)
+      select $1,$2,$3,'channel',$4, n, now()-interval '8 days','awaiting_review','needs_review'
+      from generate_series(991001,991004) n returning id,telegram_message_id`, [h.userId,h.sourceId,h.accountId,h.peerId]);
+    const ids = rows.rows.map(r => r.id as string);
+    await server.sql("update message_identity set review_started_at=now()-interval '8 days' where id=$1", [ids[3]]);
+    await server.sql(`insert into deliveries(user_id,identity_id,destination_id,status,created_at,updated_at)
+      values ($1,$2,$5,'awaiting_review',now()-interval '8 days',now()-interval '8 days'),($1,$3,$5,'awaiting_review',now()-interval '6 days',now()-interval '6 days'),
+             ($1,$4,$5,'queued',now()-interval '8 days',now()-interval '8 days')`, [h.userId,ids[0],ids[1],ids[2],h.destinationId]);
+    const { PgRetentionStore } = await import('../src/modules/retention/retentionRepository.js');
+    await new PgRetentionStore().purgeExpiredDeliveries();
+    assert.equal((await server.sql('select 1 from deliveries where identity_id=$1',[ids[0]])).rowCount, 0);
+    assert.equal((await server.sql('select 1 from deliveries where identity_id=$1',[ids[1]])).rowCount, 1);
+    assert.equal((await server.sql('select 1 from deliveries where identity_id=$1',[ids[2]])).rowCount, 1);
+    const cleared = await server.sql('select publish_state,review_state::text from message_identity where id=any($1::uuid[]) order by telegram_message_id', [[ids[0], ids[3]]]);
+    assert.deepEqual(cleared.rows.map(r => [r.publish_state,r.review_state]), [['not_routed','none'],['not_routed','none']]);
   });
 
   it('يحمي هوية أي تسليم حي أو منتهٍ إلى حين تنظيف التسليم نفسه', async () => {

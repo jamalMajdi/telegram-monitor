@@ -130,7 +130,7 @@ export class MessageProcessingService {
         return { state: 'ignored', reason };
       }
 
-      // 3) المطابقة: تكرار المحتوى يُعلَّم فقط الآن (Q6)، والحفظ للأصل كما ورد (Q1/D04).
+      // 3) المطابقة: كشف التكرار وتسجيله، ثم منع توجيه النسخة المكررة تلقائياً.
       const isRepeat = await this.deps.store.isRepeatContent({
         userId: input.userId,
         identityId: input.identityId,
@@ -194,7 +194,7 @@ export class MessageProcessingService {
             // 6) التوجيه إلى وجهات النشر (7-ب): بعد ثبوت التصنيف والقالب.
             //    فشل التوجيه يُسجَّل ولا يُحوّل الرسالة إلى failed (المعالجة مكتملة أصلاً).
             let deliveries = 0;
-            if (this.deps.routing) {
+            if (this.deps.routing && !isRepeat) {
               try {
                 const routed = await this.deps.routing.routeMessage({
                   userId: input.userId,

@@ -139,9 +139,9 @@ export class PgMessageProcessingStore implements ProcessingStore {
       `select exists (
          select 1 from message_identity
           where user_id = $1 and content_hash = $2 and id <> $3
-            and first_seen_at > now() - make_interval(days => 30)
+            and first_seen_at > now() - make_interval(days => $4::int)
        ) as exists`,
-      [input.userId, input.contentHash, input.identityId],
+      [input.userId, input.contentHash, input.identityId, env.DEDUP_WINDOW_DAYS],
     );
     return res.rows[0]?.exists ?? false;
   }

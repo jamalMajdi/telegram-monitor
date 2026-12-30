@@ -245,7 +245,7 @@ describe('محرك التوجيه: إنشاء التسليمات', () => {
     assert.equal(activatedRoute.status, 'active');
     assert.equal(activatedRoute.edgeCount, 1, 'حافة واحدة للمصدر الوحيد');
 
-    const second = await emit(h);
+    const second = await emit(h, 'مطلوب مبرمج بخبرة ثلاث سنوات للعمل في شركة');
     const secondIdentity = await identityOf(h.sourceId, second);
     const deliveries = await deliveriesFor(secondIdentity.id);
     assert.equal(deliveries.length, 1);
@@ -318,7 +318,7 @@ describe('محرك التوجيه: إنشاء التسليمات', () => {
       assert.equal(res.status, 200, JSON.stringify(res.body));
     }
 
-    const message = await emit(h);
+    const message = await emit(h, 'مطلوب مبرمج بخبرة ثلاث سنوات للعمل في شركة');
     const messageIdentity = await identityOf(h.sourceId, message);
     const messageFilterIds = await matchedFilterIds(messageIdentity.id);
     const deliveries = await deliveriesFor(messageIdentity.id);
@@ -359,7 +359,7 @@ describe('محرك التوجيه: إنشاء التسليمات', () => {
     assert.equal(activated.status, 200, JSON.stringify(activated.body));
 
     // غموض المعالجة يتقدّم على سياسة المسار ⇒ سبب المراجعة 'message' لا 'route'.
-    const message = await emit(h, 'مطلوب شقة للإيجار لشركة');
+    const message = await emit(h, 'مطلوب شقة للإيجار لشركة كبيرة');
     const messageIdentity = await identityOf(h.sourceId, message);
     const deliveries = await deliveriesFor(messageIdentity.id);
     assert.equal(deliveries.length, 1);
@@ -394,7 +394,7 @@ describe('محرك التوجيه: إنشاء التسليمات', () => {
     const activated = await h.api.post(`/api/v1/telegram/publish/routes/${route.id}/activate`);
     assert.equal(activated.status, 200, JSON.stringify(activated.body));
 
-    const message = await emit(h);
+    const message = await emit(h, 'مطلوب مبرمج بخبرة ثلاث سنوات للعمل في شركة');
     const messageIdentity = await identityOf(h.sourceId, message);
     const deliveries = await deliveriesFor(messageIdentity.id);
     assert.equal(deliveries[0]?.template_id, templateId);
