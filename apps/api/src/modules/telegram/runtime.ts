@@ -22,6 +22,7 @@ import { PgMessageProcessingStore } from '../processing/messageProcessingReposit
 import { ExtractionService } from '../processing/extraction/extractionService.js';
 import { PgExtractionStore } from '../processing/extraction/extractionRepository.js';
 import { ResultsService } from '../processing/resultsService.js';
+import { getServiceCategoryConfig } from '../processing/serviceCategoryConfig.js';
 import { PgResultsStore } from '../processing/resultsRepository.js';
 import { PgTelegramSourceStore } from './sourceRepository.js';
 import type { BotApiClient } from '../publishing/botApiClient.js';
@@ -108,7 +109,6 @@ export function createTelegramRuntime(
   const ruleConfig = new PgRuleConfigRepository();
   const filters = new FilterService(ruleConfig);
   const extraction = new ExtractionService(new PgExtractionStore(), env.TG_EXTRACTION_ENABLED);
-  const results = new ResultsService({ results: new PgResultsStore(), config: ruleConfig });
   // وحدة النشر تُركَّب مرة واحدة؛ محرك التوجيه يُمرَّر لخط المعالجة ليُنشئ التسليمات (7-ب).
   // التشغيل أولاً: وحدة النشر تحتاج نبضها، والتطبيق يعرض مقاييسها.
   const ops = new OpsService({ store: new PgOpsStore() });
@@ -119,9 +119,12 @@ export function createTelegramRuntime(
       ...(options.botApi ? { botApi: options.botApi } : {}),
       heartbeat: (meta) => ops.heartbeat(PUBLISH_WORKER, workerInstance, meta),
     });
+  const results = new ResultsService({ results: new PgResultsStore(), config: ruleConfig,
+    categoryConfig: getServiceCategoryConfig, routeReviewed: (input) => publishing.routing.routeMessage(input) });
   const processing = new MessageProcessingService({
     store: new PgMessageProcessingStore(),
     filters,
+    categoryConfig: getServiceCategoryConfig,
     enabled: env.TG_PROCESSING_ENABLED,
     extraction,
     results,

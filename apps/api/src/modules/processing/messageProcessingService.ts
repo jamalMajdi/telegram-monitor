@@ -15,6 +15,8 @@
 import { logger } from '../../lib/logger.js';
 import { NORMALIZATION_VERSION } from './normalization.js';
 import { prepareContent } from './contentTypes.js';
+import { classifyServiceCategory } from './serviceCategory.js';
+import type { ServiceCategoryConfig } from './serviceCategoryConfig.js';
 import type {
   ContentRow,
   IgnoreReason,
@@ -45,6 +47,7 @@ export interface ProcessingOutcome {
 export interface ProcessingServiceDeps {
   store: ProcessingStore;
   filters: Pick<FilterService, 'decide'>;
+  categoryConfig?: (userId: string) => Promise<ServiceCategoryConfig | null>;
   /** تعطيل المعالجة من البيئة؛ الالتقاط يستمر وتُسجَّل الرسائل `ignored/processing_disabled`. */
   enabled: boolean;
   /**
@@ -112,7 +115,9 @@ export class MessageProcessingService {
         caption: prepared.caption,
       });
 
-      if (!decision.matched) {
+      const categoryConfig = await this.deps.categoryConfig?.(input.userId);
+      const serviceCategory = categoryConfig ? classifyServiceCategory(prepared.text, prepared.caption) : 'unrelated';
+      if (!decision.matched && serviceCategory === 'unrelated') {
         const reason: IgnoreReason =
           decision.reason === 'no_active_filter' ? 'no_source_filter' : 'no_filter';
         await this.deps.store.markIgnored({
@@ -163,6 +168,7 @@ export class MessageProcessingService {
         normalizationVersion: NORMALIZATION_VERSION,
         isRepeat,
         retentionHours: await this.retentionHours(input.userId),
+        serviceCategoryMatch: Boolean(categoryConfig && serviceCategory !== 'unrelated'),
       });
 
       // 4) الاستخراج (5-ج): بعد تثبيت المحتوى والمطابقات، وفي معاملة مستقلة.

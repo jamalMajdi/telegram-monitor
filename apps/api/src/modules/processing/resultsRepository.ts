@@ -7,6 +7,7 @@
  * - كل ما يُكتب هنا «نتيجة» تُحذف مع احتفاظ المحتوى (Q12).
  */
 import type { PoolClient } from 'pg';
+import { conflict } from '../../lib/errors.js';
 import { query, withTransaction } from '../../db/pool.js';
 
 export type ReviewState = 'none' | 'needs_review' | 'reviewed';
@@ -206,6 +207,8 @@ export class PgResultsStore implements ResultsStore {
     needsReview: boolean;
   }): Promise<void> {
     await withTransaction(async (client: PoolClient) => {
+      // Serialize reclassification with category routing and manual review.
+      await client.query('select 1 from message_identity where id = $1 for update', [input.identityId]);
       if (input.classification && input.classification.id) {
         await client.query(
           `insert into message_classification
@@ -449,11 +452,17 @@ export class PgResultsStore implements ResultsStore {
     classification: { id: string; name: string } | null;
   }): Promise<boolean> {
     return withTransaction(async (client: PoolClient) => {
-      const owned = await client.query('select 1 from message_identity where user_id = $1 and id = $2', [
+      const owned = await client.query('select 1 from message_identity where user_id = $1 and id = $2 for update', [
         input.userId,
         input.identityId,
       ]);
       if (owned.rowCount === 0) return false;
+      const blocked = await client.query(`select 1 from service_category_config c
+        where c.user_id=$1 and c.enabled and exists (
+          select 1 from message_identity i where i.id=$2 and
+          (i.service_category_destination_id is not null or exists (select 1 from deliveries d where d.identity_id=i.id)))`,
+        [input.userId, input.identityId]);
+      if (blocked.rowCount) throw conflict('service_category_delivery_already_exists', 'لا يمكن تغيير وجهة رسالة أُنشئ لها تسليم بالفعل.');
 
       if (!input.classification) {
         await client.query(

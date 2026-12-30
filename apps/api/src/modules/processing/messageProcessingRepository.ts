@@ -70,6 +70,7 @@ export interface ProcessingStore {
     normalizationVersion: number;
     isRepeat: boolean;
     retentionHours: number;
+    serviceCategoryMatch?: boolean;
   }): Promise<void>;
   /** يحذف المحتوى والنتائج المنتهية ويبقي الهوية والبصمة؛ يعيد العدد. */
   purgeExpiredContent(): Promise<number>;
@@ -155,6 +156,7 @@ export class PgMessageProcessingStore implements ProcessingStore {
     normalizationVersion: number;
     isRepeat: boolean;
     retentionHours: number;
+    serviceCategoryMatch?: boolean;
   }): Promise<void> {
     await withTransaction(async (client: PoolClient) => {
       // المحتوى: أول حفظ فقط يحسب وقت الانتهاء؛ إعادة المحاولة لا تمدّد الاحتفاظ (O06).
@@ -196,6 +198,7 @@ export class PgMessageProcessingStore implements ProcessingStore {
             set state = 'matched',
                 ignore_reason = null,
                 matched_count = $2,
+                service_category_match = $7,
                 content_hash = $3,
                 is_repeat = $4,
                 processing_version = $5::bigint,
@@ -211,6 +214,7 @@ export class PgMessageProcessingStore implements ProcessingStore {
           input.isRepeat,
           input.processingVersion,
           input.normalizationVersion,
+          input.serviceCategoryMatch ?? false,
         ],
       );
 

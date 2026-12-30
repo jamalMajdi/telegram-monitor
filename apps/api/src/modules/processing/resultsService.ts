@@ -6,6 +6,8 @@
  * - الحجب مفروض هنا: النص الأصلي يُعاد **مقنَّعاً** في مواضع التواصل، والقيم المحجوبة وحدها تُمرَّر للقالب.
  */
 import { logger } from '../../lib/logger.js';
+import { classifyServiceCategory } from './serviceCategory.js';
+import type { ServiceCategoryConfig } from './serviceCategoryConfig.js';
 import type { ConfigSnapshot } from './ruleConfigRepository.js';
 import type { RuleConfigStore } from './ruleConfigRepository.js';
 import { ClassificationService, type ClassificationResult } from './classificationService.js';
@@ -141,6 +143,8 @@ export class ResultsService {
     private readonly deps: {
       results: ResultsStore;
       config: Pick<RuleConfigStore, 'listClassifications' | 'loadSnapshot'>;
+      categoryConfig?: (userId: string) => Promise<ServiceCategoryConfig | null>;
+      routeReviewed?: (input: { userId: string; identityId: string; sourceId: string; matchedFilterIds: string[] }) => Promise<unknown>;
     },
   ) {}
 
@@ -155,7 +159,7 @@ export class ResultsService {
     extractionNeedsReview: boolean;
   }): Promise<ResultProcessingSummary> {
     const snapshot = await this.deps.config.loadSnapshot(input.userId);
-    const classification = await new ClassificationService({
+    let classification = await new ClassificationService({
       snapshot: async () => snapshot,
     }).classify({
       userId: input.userId,
@@ -163,6 +167,17 @@ export class ResultsService {
       text: input.text,
       caption: input.caption,
     });
+    const categoryConfig = await this.deps.categoryConfig?.(input.userId);
+    const category = categoryConfig ? classifyServiceCategory(input.text, input.caption) : 'unrelated';
+    if (categoryConfig && (category === 'programming' || category === 'student')) {
+      const id = category === 'programming' ? categoryConfig.programmingClassificationId : categoryConfig.studentClassificationId;
+      const rule = snapshot.classifications.find((item) => item.input.id === id);
+      if (!rule) throw new Error('service_category_classification_unavailable');
+      classification = { ...classification, classificationId: id, classificationName: rule.input.name,
+        confidence: 1, ambiguous: false, alternatives: [], evidence: [], matched: true };
+    } else if (category === 'awaiting_review') {
+      classification = { ...classification, ambiguous: true };
+    }
 
     const selection = resolveTemplate({
       snapshot,
@@ -340,11 +355,22 @@ export class ResultsService {
     }
 
     // التعديل اليدوي يعني أن الرسالة روجعت فعلاً.
+    const categoryConfig = await this.deps.categoryConfig?.(input.userId);
+    const isServiceCategory = categoryConfig && input.classificationId &&
+      [categoryConfig.programmingClassificationId, categoryConfig.studentClassificationId].includes(input.classificationId);
     await this.deps.results.setReviewState({
       userId: input.userId,
       identityId: input.identityId,
-      reviewState: 'reviewed',
+      // A category chosen by a human creates a delivery awaiting explicit approval.
+      reviewState: isServiceCategory ? 'needs_review' : 'reviewed',
     });
+    if (isServiceCategory && this.deps.routeReviewed) {
+      const detail = await this.deps.results.detail({ userId: input.userId, identityId: input.identityId });
+      if (detail?.summary.contentAvailable) {
+        await this.deps.routeReviewed({ userId: input.userId, identityId: input.identityId,
+          sourceId: detail.summary.sourceId, matchedFilterIds: detail.matches.map((item) => item.filterId) });
+      }
+    }
     return { ok: true };
   }
 

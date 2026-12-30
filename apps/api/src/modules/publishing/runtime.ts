@@ -18,6 +18,7 @@ import { PgPublishStore, type PublishStore } from './publishRepository.js';
 import { PublishRouteService } from './routeService.js';
 import { RoutingService } from './routingService.js';
 import { AiGate } from './aiGate.js';
+import { getServiceCategoryConfig } from '../processing/serviceCategoryConfig.js';
 
 export interface PublishingStatus {
   ready: boolean;
@@ -71,7 +72,7 @@ export class PublishingRuntime {
     });
     this.routes = new PublishRouteService({ store, maxRoutesPerUser: env.TG_MAX_ROUTES_PER_USER });
     this.planner = new DeliveryPlanner({ store });
-    this.routing = new RoutingService({ store, enabled: env.TG_ROUTING_ENABLED, planner: this.planner, aiGate: new AiGate({ enabled: env.AI_GATE_ENABLED, apiKey: env.GEMINI_API_KEY, cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID, cloudflareApiToken: env.CLOUDFLARE_API_TOKEN, cloudflareModel: env.CLOUDFLARE_AI_MODEL, model: env.GEMINI_MODEL, timeoutMs: env.AI_GATE_TIMEOUT_MS, failMode: env.AI_GATE_FAIL_MODE }) });
+    this.routing = new RoutingService({ store, enabled: env.TG_ROUTING_ENABLED, planner: this.planner, categoryConfig: getServiceCategoryConfig, aiGate: new AiGate({ enabled: env.AI_GATE_ENABLED, apiKey: env.GEMINI_API_KEY, cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID, cloudflareApiToken: env.CLOUDFLARE_API_TOKEN, cloudflareModel: env.CLOUDFLARE_AI_MODEL, model: env.GEMINI_MODEL, timeoutMs: env.AI_GATE_TIMEOUT_MS, failMode: env.AI_GATE_FAIL_MODE }) });
 
     const deliveryStore = options.deliveryStore ?? new PgDeliveryStore();
     // المخطِّط نفسه للتوجيه وإعادة النشر: مصدر واحد لبناء الأجزاء.

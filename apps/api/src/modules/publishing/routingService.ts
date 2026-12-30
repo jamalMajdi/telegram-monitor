@@ -10,7 +10,9 @@
  *   مع `on conflict do nothing` على (الهوية، الوجهة) كخط دفاع أخير ضد إعادة المعالجة.
  * - لا نص منشور هنا: خطة الأجزاء والتنسيق في الدفعة 7-ج.
  */
-import { withTransaction } from '../../db/pool.js';
+import { query, withTransaction } from '../../db/pool.js';
+import { classifyServiceCategory } from '../processing/serviceCategory.js';
+import type { ServiceCategoryConfig } from '../processing/serviceCategoryConfig.js';
 import { logger } from '../../lib/logger.js';
 import type { PublishStore, RoutingCandidateRow } from './publishRepository.js';
 import { classifyEligible, type AiGate } from './aiGate.js';
@@ -42,6 +44,7 @@ export interface RoutingServiceDeps {
   /** مفتاح تشغيل من البيئة (TG_ROUTING_ENABLED). التعطيل يوقف إنشاء التسليمات فقط. */
   enabled: boolean;
   aiGate?: AiGate;
+  categoryConfig?: (userId: string) => Promise<ServiceCategoryConfig | null>;
   /** مخطِّط الأجزاء (7-ج): يبني نص المنشور ويُثبّته. غيابه يعني تسليماً بلا أجزاء. */
   planner?: { plan(deliveryId: string, userId: string): Promise<{ ok: boolean; parts: number; reason?: string }> };
 }
@@ -71,26 +74,73 @@ export class RoutingService {
     // An AI rejection cannot be bypassed by disabling the gate or retrying routing.
     if (context.publishState === 'rejected_by_ai') return { ...empty, publishState: 'rejected_by_ai' };
 
-    const classificationId = await this.deps.store.effectiveClassificationId(input.identityId);
-    const candidates = await this.deps.store.listRoutingCandidates({
+    const profile = await this.deps.categoryConfig?.(input.userId);
+    let classificationId = await this.deps.store.effectiveClassificationId(input.identityId);
+    let selectedDestination: string | null = null;
+    let manualClassificationId: string | null = null;
+    if (profile) {
+      const data = await query<{ message_text: string | null; caption: string | null; manual_id: string | null }>(
+        `select c.message_text, c.caption, m.classification_id as manual_id
+           from message_identity i join message_content c on c.identity_id=i.id and c.retention_expires_at > now()
+           left join message_classification m on m.identity_id=i.id and m.origin='manual'
+          where i.id=$1 and i.user_id=$2 and i.source_id=$3`, [input.identityId, input.userId, input.sourceId]);
+      const row = data.rows[0];
+      if (!row) return empty;
+      manualClassificationId = row.manual_id;
+      const category = manualClassificationId === profile.programmingClassificationId ? 'programming'
+        : manualClassificationId === profile.studentClassificationId ? 'student'
+        : manualClassificationId ? 'awaiting_review' : classifyServiceCategory(row.message_text ?? '', row.caption ?? '');
+      if (category === 'unrelated') return empty;
+      if (category === 'awaiting_review') {
+        await withTransaction(async (client) => {
+          const locked = await client.query<{ publish_state: string }>('select publish_state from message_identity where id=$1 and user_id=$2 for update', [input.identityId, input.userId]);
+          if (!locked.rowCount || locked.rows[0]?.publish_state === 'rejected_by_ai') return;
+          const existing = await client.query('select 1 from deliveries where identity_id=$1 limit 1', [input.identityId]);
+          if (!existing.rowCount) await client.query("update message_identity set review_state='needs_review', publish_state='awaiting_review' where id=$1", [input.identityId]);
+        });
+        return { ...empty, publishState: 'awaiting_review' };
+      }
+      classificationId = category === 'programming' ? profile.programmingClassificationId : profile.studentClassificationId;
+      selectedDestination = category === 'programming' ? profile.programmingDestinationId : profile.studentDestinationId;
+    }
+    let candidates = await this.deps.store.listRoutingCandidates({
       userId: input.userId,
       sourceId: input.sourceId,
       filterIds: input.matchedFilterIds,
       classificationId,
     });
+    if (profile) candidates = candidates.filter((candidate) => candidate.destinationId === selectedDestination);
     if (candidates.length === 0) return empty;
 
-    // The gate runs only for matched, processed messages with at least one route.
+    // Category is selected first. A provider failure is fallback_allow; a real
+    // disagreement about intent is reviewable rather than silently discarded.
     const ai = this.deps.aiGate?.enabled ? await classifyEligible(this.deps.aiGate, input.userId, input.identityId) : null;
-    const plan = planDeliveries(candidates, {
+    const aiDisagrees = Boolean(profile && ai?.decision === 'reject' &&
+      (ai.provider !== 'rules' || ai.reason === 'rules:block_ad'));
+    let plan = planDeliveries(candidates, {
       resolvedTemplateId: context.resolvedTemplateId,
-      messageNeedsReview: context.reviewState === 'needs_review',
+      messageNeedsReview: context.reviewState === 'needs_review' || aiDisagrees,
     });
 
     const createdIds: string[] = [];
     const outcome = await withTransaction(async (client) => {
       let created = 0;
       let reviewRequested = 0;
+      if (profile) {
+        const locked = await client.query<{ publish_state: RoutingOutcome['publishState']; review_state: string }>(
+          'select publish_state, review_state::text from message_identity where id=$1 and user_id=$2 for update', [input.identityId, input.userId]);
+        if (!locked.rowCount) throw new Error('identity_not_found');
+        const current = locked.rows[0]!;
+        if (current.publish_state === 'rejected_by_ai') return { created, reviewRequested, publishState: 'rejected_by_ai' as const };
+        const existing = await client.query('select 1 from deliveries where identity_id=$1 limit 1', [input.identityId]);
+        if (existing.rowCount) return { created, reviewRequested, publishState: current.publish_state };
+        const manual = await client.query<{ classification_id: string }>("select classification_id from message_classification where identity_id=$1 and origin='manual'", [input.identityId]);
+        if ((manual.rows[0]?.classification_id ?? null) !== manualClassificationId) {
+          return { created, reviewRequested, publishState: current.publish_state };
+        }
+        plan = planDeliveries(candidates, { resolvedTemplateId: context.resolvedTemplateId, messageNeedsReview: current.review_state === 'needs_review' || aiDisagrees });
+        if (aiDisagrees) await client.query("update message_identity set review_state='needs_review' where id=$1", [input.identityId]);
+      }
       if (ai) {
         // Lock the identity and don't change an already-created delivery on reprocessing.
         const locked = await client.query<{publish_state: string}>('select publish_state from message_identity where id=$1 and user_id=$2 for update', [input.identityId, input.userId]);
@@ -99,9 +149,9 @@ export class RoutingService {
         const existing = await client.query('select 1 from deliveries where identity_id=$1 and user_id=$2 limit 1', [input.identityId, input.userId]);
         if (existing.rowCount) return { created: 0, reviewRequested: 0, publishState: context.reviewState === 'needs_review' ? 'awaiting_review' as const : 'routed' as const };
         await client.query(`update message_identity set ai_decision=$3, ai_category=$4, ai_provider=$5, ai_reason=$6, ai_latency_ms=$7, ai_confidence=$8,
-          publish_state=case when $3='reject' then 'rejected_by_ai' else publish_state end
-          where id=$1 and user_id=$2`, [input.identityId, input.userId, ai.decision, ai.category, ai.provider, ai.reason, ai.latencyMs, ai.confidence]);
-        if (ai.decision === 'reject') return { created: 0, reviewRequested: 0, publishState: 'rejected_by_ai' as const };
+          publish_state=case when $3='reject' and not $9::boolean then 'rejected_by_ai' else publish_state end
+          where id=$1 and user_id=$2`, [input.identityId, input.userId, ai.decision, ai.category, ai.provider, ai.reason, ai.latencyMs, ai.confidence, Boolean(profile)]);
+        if (ai.decision === 'reject' && !profile) return { created: 0, reviewRequested: 0, publishState: 'rejected_by_ai' as const };
       }
       for (const item of plan) {
         const inserted = await this.deps.store.createDelivery({
