@@ -38,6 +38,22 @@ async function register(client: TestClient, email: string, displayName = 'مست
 }
 
 describe('الصحة والترحيلات', () => {
+  it('يرسل CSP تقصر السكربتات والموارد على الأصل دون unsafe في script-src', async () => {
+    const response = await c().get('/api/v1/health');
+    const policy = response.headers.get('content-security-policy');
+    assert.ok(policy);
+    const directives = new Map(policy.split(';').map((item) => {
+      const [name, ...values] = item.trim().split(/\s+/);
+      return [name, values] as const;
+    }));
+    assert.deepEqual(directives.get('script-src'), ["'self'"]);
+    assert.deepEqual(directives.get('style-src'), ["'self'"]);
+    assert.deepEqual(directives.get('font-src'), ["'self'"]);
+    assert.deepEqual(directives.get('connect-src'), ["'self'"]);
+    assert.ok(!directives.get('script-src')?.includes("'unsafe-inline'"));
+    assert.ok(!directives.get('script-src')?.includes("'unsafe-eval'"));
+  });
+
   it('يفيد فحص الصحة باتصال قاعدة بيانات سليم', async () => {
     const res = await c().get('/api/v1/health');
     assert.equal(res.status, 200);

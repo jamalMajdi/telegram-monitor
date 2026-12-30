@@ -129,6 +129,38 @@ async function attemptRows(deliveryId: string) {
 }
 
 describe('عامل الإرسال (7-د)', () => {
+  it('يحافظ على دقة معرّفات bigint في النشر دون تغيير نوع COUNT', async () => {
+    const h = await scenario.create();
+    const routeId = await scenario.route(h);
+    const identityId = await scenario.emit(h, JOB_TEXT);
+    const delivery = await deliveryOf(identityId);
+    await forceSendable(delivery.id);
+    const largeChatId = '-9007199254740993';
+    const largeBotId = '9007199254740993';
+    const largePeerId = '9007199254740995';
+    await server.sql('update destinations set chat_id = $1::bigint where id = $2', [largeChatId, h.destinationId]);
+    await server.sql('update publish_bots set telegram_id = $1::bigint where user_id = $2', [largeBotId, h.userId]);
+    await server.sql('update telegram_sources set peer_id = $1::bigint where id = $2', [largePeerId, h.sourceId]);
+    const { PgPublishStore } = await import('../src/modules/publishing/publishRepository.js');
+    const publishing = new PgPublishStore();
+    assert.equal((await publishing.findBot(h.userId))?.telegramId, largeBotId);
+    assert.equal((await publishing.listBotView(h.userId))?.telegramId, largeBotId);
+    assert.equal((await publishing.findDestination(h.destinationId, h.userId))?.chatId, largeChatId);
+    assert.equal((await publishing.findDestinationByChatId(h.userId, largeChatId))?.chatId, largeChatId);
+    assert.equal((await publishing.listDestinations(h.userId))[0]?.chatId, largeChatId);
+    assert.equal((await publishing.listUserSources(h.userId))[0]?.peerId, largePeerId);
+    assert.equal((await publishing.listRouteSources(routeId))[0]?.peerId, largePeerId);
+    const count = await server.sql<{ count: number }>('select count(*) as count from destinations where user_id = $1', [h.userId]);
+    assert.equal(count.rows[0]?.count, 1);
+    assert.equal(typeof count.rows[0]?.count, 'number');
+    assert.equal(await publishing.countActiveDestinations(h.userId), 1);
+    botApi.addChat(largeChatId, { chatId: largeChatId, kind: 'channel', title: 'اختبار', username: null });
+    worker = makeWorker(h.userId);
+    const result = await worker.tick();
+    assert.equal(result.ok, 1, JSON.stringify(result));
+    assert.equal(botApi.sent.at(-1)?.chatId, largeChatId);
+  });
+
   it('يرسل الجزء، ويحفظ المحاولة قبل طلب HTTP', async () => {
     const h = await scenario.create();
     const sendsAtStart = botApi.sent.length;

@@ -10,7 +10,7 @@ name: Deploy
 #   DEPLOY_HOST     عنوان IP العام للخادم
 #   DEPLOY_USER     مستخدم النشر (عضو مجموعة docker)
 #   DEPLOY_SSH_KEY  المفتاح الخاص (ed25519) — والمفتاح العام في ~/.ssh/authorized_keys
-#   DEPLOY_KNOWN_HOSTS  (مستحسن) مخرجات ssh-keyscan -H <ip> — يمنع هجمات الوسيط
+#   DEPLOY_KNOWN_HOSTS  إلزامي: بصمة مضيف تم التحقق منها مستقلاً مسبقاً
 # والمتغيّرات (Variables): DEPLOY_MODE = build | image
 on:
   workflow_dispatch:
@@ -82,11 +82,11 @@ jobs:
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          if [ -n "${{ secrets.DEPLOY_KNOWN_HOSTS }}" ]; then
-            printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-          else
-            ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" > ~/.ssh/known_hosts 2>/dev/null
+          if [ -z "${{ secrets.DEPLOY_KNOWN_HOSTS }}" ]; then
+            echo "DEPLOY_KNOWN_HOSTS is required; refusing unverified SSH host" >&2
+            exit 1
           fi
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
 
       - name: النشر
         env:

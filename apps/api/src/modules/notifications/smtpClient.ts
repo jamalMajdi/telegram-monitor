@@ -15,7 +15,7 @@
  * (هذا عمل `outboxWorker`).
  */
 import { connect as netConnect, isIP, type Socket } from 'node:net';
-import { connect as tlsConnect, type TLSSocket } from 'node:tls';
+import { checkServerIdentity, connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import type { Logger } from 'pino';
@@ -145,10 +145,11 @@ class SmtpSession {
     return reply;
   }
 
-  async upgrade(ca?: string | undefined): Promise<void> {
+  async upgrade(host: string, ca?: string | undefined): Promise<void> {
     const upgraded = await new Promise<TLSSocket>((resolve, reject) => {
       const secure = tlsConnect(
-        { socket: this.socket as Socket, servername: undefined, ...(ca ? { ca } : {}) },
+        { socket: this.socket as Socket, servername: isIP(host) ? undefined : host,
+          checkServerIdentity: (_name, cert) => checkServerIdentity(host, cert), ...(ca ? { ca } : {}) },
         () => resolve(secure),
       );
       secure.once('error', reject);
@@ -204,7 +205,7 @@ export class SmtpMailer implements SmtpClient {
 
       if (!config.secure && supportsStartTls) {
         await session.command('STARTTLS', [220]);
-        await session.upgrade(config.ca);
+        await session.upgrade(config.host, config.ca);
         ehlo = await session.command(`EHLO ${heloName}`, [250]);
       } else if (!config.secure && config.user) {
         // مصادقة على قناة صريحة = رفض: كلمة المرور لا تُرسل بلا تشفير.

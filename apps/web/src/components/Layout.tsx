@@ -34,6 +34,7 @@ export function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [busy, setBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   // شارة التنبيهات: تُقرأ عند التنقّل ثم كل 60 ثانية. فشلها لا يُزعج المستخدم (صمت مقصود).
   const [unacknowledged, setUnacknowledged] = useState(0);
 
@@ -57,9 +58,12 @@ export function Layout() {
 
   const onLogout = async () => {
     setBusy(true);
+    setLogoutError(null);
     try {
       await logout();
       navigate('/login', { replace: true });
+    } catch {
+      setLogoutError('تعذّر تسجيل الخروج من الخادم. تحقق من الاتصال وحاول مجددًا.');
     } finally {
       setBusy(false);
     }
@@ -106,6 +110,7 @@ export function Layout() {
           </div>
         </div>
       </header>
+      {logoutError && <p role="alert" className="mx-auto max-w-6xl px-4 pt-3 text-sm text-rose-700">{logoutError}</p>}
       <div className="mx-auto flex max-w-6xl gap-6 px-4 py-6">
         <aside className="w-56 shrink-0 space-y-6">
           <nav className="space-y-1">

@@ -32,7 +32,7 @@ const roleSchema = z.object({
   reason: z.string().trim().min(3).max(300),
 });
 
-const settingSchema = z.object({ value: z.record(z.unknown()) });
+const settingSchema = z.object({ value: z.record(z.string(), z.unknown()) });
 
 /** حذف البيانات التشغيلية لمستخدم (Q21): بسبب إلزامي يُحفظ في التدقيق. */
 const purgeUserDataSchema = z.object({

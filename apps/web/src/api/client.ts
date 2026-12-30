@@ -100,10 +100,6 @@ async function refreshCsrf(): Promise<boolean> {
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   let res = await rawRequest(path, options);
-  // 401 مع وجود رمز في الذاكرة: إعادة محاولة واحدة بترويسات محدَّثة قبل إعلان الفشل
-  if (res.status === 401 && accessToken) {
-    res = await rawRequest(path, options);
-  }
   if (res.status === 403 && (options.method ?? 'GET') !== 'GET' && options.retryOnCsrfFailure !== false) {
     const body = (await res.clone().json().catch(() => null)) as { error?: ApiErrorShape } | null;
     if (body?.error?.code === 'csrf_failed' && (await refreshCsrf())) {

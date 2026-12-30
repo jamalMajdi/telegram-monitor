@@ -207,7 +207,7 @@ export class PgDeliveryStore implements DeliveryStore {
        )
        select pc.id as part_id, pc.part_index, pc.text, pc.text_hash, pc.attempts as attempt_no,
               dc.user_id, dc.destination_id, dc.created_at, dc.attempts as delivery_attempts,
-              dest.chat_id, pc.delivery_id
+              dest.chat_id::text as chat_id, pc.delivery_id
          from part_claim pc
          join delivery_claim dc on dc.id = pc.delivery_id
          join destinations dest on dest.id = dc.destination_id`,

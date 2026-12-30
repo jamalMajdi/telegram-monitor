@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { authApi, setAccessToken, setCsrfToken, type SessionUser } from '../api/client';
+import { ApiError, authApi, setAccessToken, setCsrfToken, type SessionUser } from '../api/client';
 
 interface AuthState {
   user: SessionUser | null;
@@ -60,21 +60,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data.user);
   }, []);
 
-  /**
-   * الخروج محلي دائماً: حتى إن فشل طلب الخادم (جلسة منتهية، رمز CSRF قديم، أو حجب
-   * ملف تعريف الارتباط في بيئة معاينة) نُفرّغ الحالة ونعيد المستخدم إلى شاشة الدخول،
-   * فلا يبقى زر الخروج بلا أثر مرئي.
-   */
+  /** لا نعلن الخروج ما لم يؤكده الخادم أو يعتبر الجلسة غير مصادق عليها. */
   const logout = useCallback(async () => {
     try {
       await authApi.logout();
-    } catch {
-      // تجاهل متعمّد: الهدف إسقاط الحالة المحلية بأي حال.
-    } finally {
-      setCsrfToken(null);
-      setAccessToken(null);
-      setUser(null);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401) throw error;
     }
+    setCsrfToken(null);
+    setAccessToken(null);
+    setUser(null);
   }, []);
 
   const value = useMemo<AuthState>(

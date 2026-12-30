@@ -6,10 +6,11 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   server: {
-    host: '0.0.0.0',
+    // الشبكة اختيار صريح فقط؛ يحتاجها مثلًا خادم المعاينة المعزول.
+    host: process.env.VITE_DEV_NETWORK === 'true' ? '0.0.0.0' : '127.0.0.1',
     port: 5173,
     strictPort: true,
-    allowedHosts: true,
+    allowedHosts: process.env.VITE_DEV_NETWORK === 'true' ? true : undefined,
     proxy: {
       '/api': {
         target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:4000',

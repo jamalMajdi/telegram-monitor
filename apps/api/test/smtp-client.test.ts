@@ -8,6 +8,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
+import { setDefaultResultOrder } from 'node:dns';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -105,6 +106,40 @@ describe('عميل SMTP — مسار النجاح (TLS حقيقي)', () => {
 });
 
 describe('عميل SMTP — مسارات الفشل', () => {
+  it('STARTTLS يتحقق من اسم DNS ويرسل SNI ثم يسلم البريد', async () => {
+    setDefaultResultOrder('ipv4first');
+    const server = await startFakeSmtp(certs, { mode: 'plain', upgradeStartTls: true });
+    extras.push(server);
+    const mailer = new SmtpMailer({ ...config(server.port, { secure: false }), host: 'localhost' });
+    const result = await mailer.send({ to: 'owner@example.test', subject: 's', text: 't' });
+    assert.deepEqual(result, { ok: true });
+    assert.deepEqual(server.serverNames, ['localhost']);
+    assert.equal(server.mails.length, 1);
+  });
+
+  it('STARTTLS يتحقق من عنوان IP المطابق للشهادة دون إرسال SNI لعنوان IP', async () => {
+    const server = await startFakeSmtp(certs, { mode: 'plain', upgradeStartTls: true });
+    extras.push(server);
+    const mailer = new SmtpMailer(config(server.port, { secure: false }));
+    assert.deepEqual(await mailer.send({ to: 'owner@example.test', subject: 's', text: 't' }), { ok: true });
+    assert.deepEqual(server.serverNames, ['']);
+  });
+
+  it('STARTTLS يرفض شهادة لا تطابق عنوان الخادم قبل المصادقة', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'smtp-wrong-host-'));
+    const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem');
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert,
+      '-days', '1', '-subj', '/CN=wrong.example.test', '-addext', 'subjectAltName=DNS:wrong.example.test']);
+    const wrong = { key: readFileSync(key, 'utf8'), cert: readFileSync(cert, 'utf8') };
+    const server = await startFakeSmtp(wrong, { mode: 'plain', upgradeStartTls: true });
+    extras.push(server);
+    const mailer = new SmtpMailer({ ...config(server.port, { secure: false }), ca: wrong.cert });
+    const result = await mailer.send({ to: 'owner@example.test', subject: 's', text: 't' });
+    assert.equal(result.ok, false);
+    assert.equal(server.mails.length, 0);
+    assert.ok(!server.commands.includes('AUTH'));
+  });
+
   it('محاولة STARTTLS تُرسَل فعلاً حين يُعلنها الخادم، وفشلها لا يُكمل الإرسال', async () => {
     const plain = await startFakeSmtp(certs, { mode: 'plain', advertiseStartTls: true });
     extras.push(plain);

@@ -43,7 +43,7 @@ interface BotDbRow {
   id: string;
   user_id: string;
   label: string;
-  telegram_id: string | number | null;
+  telegram_id: string | null;
   username: string | null;
   status: PublishBotStatus;
   token_key_version: number;
@@ -72,7 +72,7 @@ function mapBot(row: BotDbRow): PublishBotRow {
   };
 }
 
-const BOT_COLUMNS = `id, user_id, label, telegram_id, username, status, token_key_version,
+const BOT_COLUMNS = `id, user_id, label, telegram_id::text as telegram_id, username, status, token_key_version,
   token_fingerprint, verified_at, last_error_code, token_updated_at, created_at`;
 
 // ── الوجهات ──────────────────────────────────────────────────────────────────
@@ -101,7 +101,7 @@ interface DestinationDbRow {
   id: string;
   user_id: string;
   bot_id: string;
-  chat_id: string | number;
+  chat_id: string;
   chat_kind: DestinationChatKind;
   title: string;
   username: string | null;
@@ -133,7 +133,7 @@ function mapDestination(row: DestinationDbRow): DestinationRow {
   };
 }
 
-const DESTINATION_COLUMNS = `id, user_id, bot_id, chat_id, chat_kind, title, username,
+const DESTINATION_COLUMNS = `id, user_id, bot_id, chat_id::text as chat_id, chat_kind, title, username,
   can_post_messages, can_edit_messages, member_status, status, verified_at, last_error_code, created_at`;
 
 // ── المسارات ─────────────────────────────────────────────────────────────────
@@ -877,11 +877,11 @@ export class PgPublishStore implements PublishStore {
     const res = await query<{
       id: string;
       peer_type: 'channel' | 'group';
-      peer_id: string | number;
+      peer_id: string;
       title: string;
       status: string;
     }>(
-      `select src.id, src.peer_type, src.peer_id, src.title, src.status
+      `select src.id, src.peer_type, src.peer_id::text as peer_id, src.title, src.status
          from route_scopes s
          join telegram_sources src on src.id = s.source_id
         where s.route_id = $1 and s.kind = 'source'`,
@@ -900,10 +900,10 @@ export class PgPublishStore implements PublishStore {
     const res = await query<{
       id: string;
       peer_type: 'channel' | 'group';
-      peer_id: string | number;
+      peer_id: string;
       title: string;
       status: string;
-    }>('select id, peer_type, peer_id, title, status from telegram_sources where user_id = $1', [userId]);
+    }>('select id, peer_type, peer_id::text as peer_id, title, status from telegram_sources where user_id = $1', [userId]);
     return res.rows.map((row) => ({
       id: row.id,
       peerType: row.peer_type,

@@ -13,8 +13,8 @@ const patchSchema = z
     contentRetentionHours: z.number().int().min(1).max(2160).optional(),
     // احتفاظ سجلات النشر (Q13): 1–3650 يوماً، وقاعدة البيانات تفرض نفس المدى.
     deliveryRetentionDays: z.number().int().min(1).max(3650).optional(),
-    notifications: z.record(z.unknown()).optional(),
-    processing: z.record(z.unknown()).optional(),
+    notifications: z.record(z.string(), z.unknown()).optional(),
+    processing: z.record(z.string(), z.unknown()).optional(),
     // هوية المصدر والمرسل: افتراضياً مفعّلة (Opt-out)، ويمكن اختيار العناصر المعروضة.
     attributionEnabled: z.boolean().optional(),
     attributionMode: z.enum(['source', 'sender', 'both']).optional(),

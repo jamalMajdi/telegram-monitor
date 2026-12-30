@@ -55,7 +55,7 @@ const envSchema = z.object({
   LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   LOGIN_ATTEMPT_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(1440).default(30),
-  DEV_EXPOSE_RESET_TOKEN: booleanish.default('false'),
+  DEV_EXPOSE_RESET_TOKEN: booleanish.default(false),
   BOOTSTRAP_ADMIN_EMAIL: optionalWhenEmpty(z.string().email()),
 
   // ── تيليجرام (MTProto) — المرحلة الثانية ────────────────
@@ -71,8 +71,8 @@ const envSchema = z.object({
   TG_MAX_RECONNECT_ATTEMPTS: z.coerce.number().int().min(0).max(20).default(5),
   TG_RECONNECT_BASE_DELAY_MS: z.coerce.number().int().min(100).max(60000).default(1000),
   TG_FLOOD_SLEEP_THRESHOLD: z.coerce.number().int().min(0).max(3600).default(0),
-  TG_CATCH_UP: booleanish.default('true'),
-  TG_TEST_SERVERS: booleanish.default('false'),
+  TG_CATCH_UP: booleanish.default(true),
+  TG_TEST_SERVERS: booleanish.default(false),
   TG_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(20),
   /** صلاحية محاولة الربط (رمز أو كلمة تحقق بخطوتين) بالدقائق. */
   TG_LOGIN_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
@@ -85,11 +85,11 @@ const envSchema = z.object({
   /** أقل فاصل بين طلبات إعادة الإرسال بالثواني. */
   TG_LOGIN_RESEND_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(600).default(30),
   /** إعادة توصيل الحسابات النشطة عند بدء الخادم (D03/O01). */
-  TG_RESTORE_ON_START: booleanish.default('true'),
+  TG_RESTORE_ON_START: booleanish.default(true),
   /** حد مصادر المراقبة لكل حساب تيليجرام (D11: ملف إطلاق 25، قابل للرفع بعد القياس). */
   TG_MAX_SOURCES_PER_ACCOUNT: z.coerce.number().int().min(1).max(500).default(25),
   /** الخطوة الرابعة: تمكين/تعطيل محرّك الالتقاط (لا يمسّ الاتصال ولا المصادر). */
-  TG_INGEST_ENABLED: booleanish.default('true'),
+  TG_INGEST_ENABLED: booleanish.default(true),
   /** مدة الاحتفاظ بهويات الرسائل (منع التكرار) بالأيام — قرار معتمد: 30 يوماً قابلة للضبط. */
   TG_INGEST_IDENTITY_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
   /** عدد محاولات حفظ هوية الرسالة قبل إعلان الفشل وتثبيت نقطة الاستئناف. */
@@ -97,13 +97,13 @@ const envSchema = z.object({
   /** فاصل تنظيف الهويات المنتهية بالدقائق. */
   TG_INGEST_PURGE_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(10080).default(360),
   /** الخطوة 5-ب: تمكين/تعطيل خط المعالجة (الفلترة وحفظ المحتوى المطابق). */
-  TG_PROCESSING_ENABLED: booleanish.default('true'),
+  TG_PROCESSING_ENABLED: booleanish.default(true),
   /** الخطوة 5-ج: تمكين/تعطيل الاستخراج (يبقى المحتوى والمطابقات محفوظين عند التعطيل). */
-  TG_EXTRACTION_ENABLED: booleanish.default('true'),
+  TG_EXTRACTION_ENABLED: booleanish.default(true),
   /** فاصل حذف المحتوى والنتائج المنتهية بالدقائق (سياسة مستقلة عن احتفاظ الهوية). */
   TG_CONTENT_PURGE_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(10080).default(60),
 
-  AI_GATE_ENABLED: booleanish.default('false'),
+  AI_GATE_ENABLED: booleanish.default(false),
   GEMINI_API_KEY: optionalWhenEmpty(z.string().min(1)),
   CLOUDFLARE_ACCOUNT_ID: optionalWhenEmpty(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)),
   CLOUDFLARE_API_TOKEN: optionalWhenEmpty(z.string().min(1)),
@@ -123,11 +123,11 @@ const envSchema = z.object({
   /** مهلة طلب Bot API بالمللي ثانية. */
   TG_BOT_API_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(10000),
   /** تمكين محرك التوجيه (إنشاء التسليمات عند المعالجة). التعطيل يوقف إنشاء التسليمات فقط. */
-  TG_ROUTING_ENABLED: booleanish.default('true'),
+  TG_ROUTING_ENABLED: booleanish.default(true),
   /** سقف عدد وجهات النشر لكل مستخدم. */
   TG_MAX_DESTINATIONS_PER_USER: z.coerce.number().int().min(1).max(200).default(20),
   /** تمكين عامل الإرسال داخل العملية (7-د). التعطيل يوقف الإرسال فقط. */
-  TG_PUBLISH_WORKER_ENABLED: booleanish.default('true'),
+  TG_PUBLISH_WORKER_ENABLED: booleanish.default(true),
   /** دورية دورة العامل بالمللي ثانية. */
   TG_PUBLISH_WORKER_INTERVAL_MS: z.coerce.number().int().min(500).max(60000).default(3000),
   /** عتبة اعتبار عامل النشر «متوقفاً» بالثواني (Q26). */
@@ -148,7 +148,7 @@ const envSchema = z.object({
   SMTP_HOST: optionalWhenEmpty(z.string()),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
   /** true = TLS من البداية (منفذ 465)، false = STARTTLS إن أعلنه الخادم (587). */
-  SMTP_SECURE: booleanish.default('false'),
+  SMTP_SECURE: booleanish.default(false),
   /** اسم المستخدم وكلمة المرور؛ تركهما فارغين يعني خادماً بلا مصادقة (نادر، للاختبار فقط). */
   SMTP_USER: optionalWhenEmpty(z.string()),
   SMTP_PASS: optionalWhenEmpty(z.string()),

@@ -97,7 +97,21 @@ export function createApp(options: AppOptions = {}): Express {
 
   app.use(
     helmet({
-      contentSecurityPolicy: false, // الواجهة تُخدم من أصل منفصل في التطوير ومن نفس الأصل في الإنتاج
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'"],
+          imgSrc: ["'self'", 'data:'],
+          fontSrc: ["'self'"],
+          connectSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'self'"],
+        },
+      },
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );

@@ -24,7 +24,7 @@ export function AuthShell({
         <div className="card">{children}</div>
         {footer ? <div className="mt-4 text-center text-sm text-slate-600">{footer}</div> : null}
         <p className="mt-6 text-center text-xs text-slate-400">
-          المرحلة الأولى: الحسابات والصلاحيات فقط. وظائف تيليجرام والفلاتر والنشر غير مفعّلة بعد.
+          اربط حساب تيليجرام، وأدر الفلاتر والمصادر، ووجّه النتائج إلى وجهات النشر.
         </p>
       </div>
     </div>

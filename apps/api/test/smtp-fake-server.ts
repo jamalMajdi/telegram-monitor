@@ -8,7 +8,7 @@
  *    أو ألا تُعلنها أصلاً لاختبار رفض المصادقة على قناة غير مشفّرة.
  */
 import { createServer as createNetServer, type Server, type Socket } from 'node:net';
-import { createServer as createTlsServer } from 'node:tls';
+import { createSecureContext, createServer as createTlsServer, TLSSocket } from 'node:tls';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,6 +44,8 @@ export interface FakeSmtpOptions {
   rejectRcpt?: boolean;
   /** في الوضع الصريح: يُعلن STARTTLS ثم يرفضها (لا ترقية فعلية). */
   advertiseStartTls?: boolean;
+  /** ترقية STARTTLS فعلية بشهادة الاختبار بدل رفض الأمر. */
+  upgradeStartTls?: boolean;
 }
 
 export interface FakeSmtp {
@@ -52,6 +54,7 @@ export interface FakeSmtp {
   mails: ReceivedMail[];
   /** الأوامر التي وصلت (بلا محتواها) — لفحص أن العميل طلب STARTTLS فعلاً. */
   commands: string[];
+  serverNames: string[];
   close(): Promise<void>;
 }
 
@@ -72,8 +75,9 @@ export function startFakeSmtp(
 ): Promise<FakeSmtp> {
   const mails: ReceivedMail[] = [];
   const commands: string[] = [];
+  const serverNames: string[] = [];
 
-  const attach = (socket: Socket): void => {
+  const attach = (socket: Socket, greeting = true): void => {
     socket.setEncoding('utf8');
     socket.on('error', () => undefined);
     let buffer = '';
@@ -82,7 +86,7 @@ export function startFakeSmtp(
     let from = '';
     let to: string[] = [];
 
-    socket.write('220 fake.test ESMTP ready\r\n');
+    if (greeting) socket.write('220 fake.test ESMTP ready\r\n');
 
     const handle = (line: string): void => {
       if (inData) return;
@@ -91,14 +95,25 @@ export function startFakeSmtp(
 
       if (/^EHLO/i.test(line)) {
         const lines = ['250-fake.test greets you'];
-        if (options.mode === 'plain' && options.advertiseStartTls) lines.push('250-STARTTLS');
+        if (greeting && options.mode === 'plain' && (options.advertiseStartTls || options.upgradeStartTls)) lines.push('250-STARTTLS');
         lines.push('250 AUTH PLAIN LOGIN');
         socket.write(`${lines.join('\r\n')}\r\n`);
         return;
       }
       if (/^STARTTLS/i.test(line)) {
-        // الترقية الحقيقية مُختبَرة في وضع `tls`؛ هنا نرفض بأمانة.
-        socket.write('454 4.7.0 TLS not available here\r\n');
+        if (!options.upgradeStartTls) {
+          socket.write('454 4.7.0 TLS not available here\r\n');
+          return;
+        }
+        socket.write('220 2.0.0 Ready to start TLS\r\n', () => {
+          socket.removeAllListeners('data');
+          const secure = new TLSSocket(socket, {
+            isServer: true,
+            secureContext: createSecureContext(credentials),
+          });
+          secure.on('secure', () => serverNames.push(secure.servername || ''));
+          attach(secure, false);
+        });
         return;
       }
       if (/^AUTH/i.test(line)) {
@@ -172,6 +187,7 @@ export function startFakeSmtp(
         port,
         mails,
         commands,
+        serverNames,
         close: () => new Promise<void>((done) => server.close(() => done())),
       });
     });

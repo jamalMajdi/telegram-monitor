@@ -288,6 +288,70 @@ const check = (label: string, condition: boolean, detail = '') => {
   }
 };
 
+// مسارات App الفعلية: صفحات عامة ومحمية تُحمّل كسولاً داخل Suspense.
+if (!liveBase) {
+  try {
+    const [{ default: App }, { AuthProvider }, router, react] = await Promise.all([
+      import('../src/App'), import('../src/auth/AuthContext'), import('react-router-dom'), import('react'),
+    ]);
+    let authenticated = false;
+    globals.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/auth/session')) return new Response(JSON.stringify(authenticated
+        ? { authenticated: true, user: { id: 'u1', email: 'smoke@example.test', displayName: 'اختبار المسارات', role: 'user', status: 'active' }, csrfToken: 'test-csrf' }
+        : { authenticated: false }), { status: 200 });
+      if (url.endsWith('/notifications/counts')) return new Response(JSON.stringify({ counts: { unacknowledged: 0 } }), { status: 200 });
+      return fetchStub(input, init);
+    }) as typeof fetch;
+    async function route(path: string, expected: string, observeFallback = false) {
+      const host = dom.window.document.getElementById('root')!;
+      const root = createRoot(host);
+      act(() => {
+        root.render(createElement(AuthProvider, null,
+          createElement(router.MemoryRouter, { initialEntries: [path] }, createElement(App))));
+      });
+      if (observeFallback) check(`شاشة انتظار Suspense تظهر للمسار ${path}`, (host.textContent ?? '').includes('جارٍ تحميل الصفحة'));
+      for (let i = 0; i < 50 && !(host.textContent ?? '').includes(expected); i++) {
+        await act(async () => { await sleep(20); });
+      }
+      check(`المسار ${path} يعرض الصفحة بعد التحميل`, (host.textContent ?? '').includes(expected), (host.textContent ?? '').slice(0, 180));
+      if (authenticated && path.startsWith('/telegram/')) check('يبقى تخطيط التطبيق ظاهرًا للصفحة المحمية', (host.textContent ?? '').includes('الالتقاط والمعالجة والنشر'));
+      await act(async () => root.unmount());
+    }
+    await route('/login', 'تسجيل الدخول', true);
+    await route('/register', 'إنشاء حساب', true);
+    await route('/forgot-password', 'استعادة كلمة المرور');
+    await route('/reset-password', 'كلمة المرور');
+    await route('/telegram/filters', 'تسجيل الدخول'); // حارس المسار للمستخدم غير المسجل
+    authenticated = true;
+    await route('/telegram/filters', 'وظائف وفرص عمل');
+
+    // Promise مرفوضة: يلتقط حاجز الأخطاء فشل lazy بدل انهيار الواجهة.
+    const { ErrorBoundary } = await import('../src/components/ErrorBoundary');
+    const Broken = react.lazy(() => Promise.reject(new Error('test chunk failure')));
+    const host = dom.window.document.getElementById('root')!;
+    const root = createRoot(host);
+    const originalError = console.error;
+    try {
+      console.error = () => undefined;
+      await act(async () => {
+        root.render(createElement(ErrorBoundary, { title: 'تعذّر تحميل الاختبار', hideHome: true },
+          createElement(react.Suspense, { fallback: createElement('span', null, 'انتظار') }, createElement(Broken))));
+        await sleep(20);
+      });
+      check('ErrorBoundary يلتقط رفض تحميل lazy', (host.textContent ?? '').includes('تعذّر تحميل الاختبار'));
+      await act(async () => root.unmount());
+    } finally {
+      console.error = originalError;
+    }
+  } catch (error) {
+    failures += 1;
+    console.error('not ok - اختبار مسارات التحميل الكسول:', (error as Error).message);
+  } finally {
+    globals.fetch = fetchStub as unknown as typeof fetch;
+  }
+}
+
 // 1) شاشة الفلاتر: لا تنهار وتعرض الملخّص والشرائح من التفاصيل الكسولة.
 try {
   const text = await renderPage(() => import('../src/pages/TelegramFiltersPage'));
@@ -388,6 +452,57 @@ try {
 } catch (error) {
   failures += 1;
   console.error('not ok - إنشاء فلتر من الواجهة:', (error as Error).message);
+}
+
+// تسجيل الخروج: لا نمسح المستخدم عند فشل الشبكة/الخادم، ونقبل 401 بلا إعادة الطلب.
+if (!liveBase) {
+  try {
+    const [{ AuthProvider }, { Layout }, router, client] = await Promise.all([
+      import('../src/auth/AuthContext'), import('../src/components/Layout'), import('react-router-dom'), import('../src/api/client'),
+    ]);
+    let mode: 'network' | 'server' | 'success' | 'unauthorized' = 'network';
+    let logoutRequests = 0;
+    globals.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/auth/session')) return new Response(JSON.stringify({ authenticated: true, user: { id: 'u1', email: 'smoke@example.test', displayName: 'اختبار الخروج', role: 'user', status: 'active' }, csrfToken: 'test-csrf' }), { status: 200 });
+      if (url.endsWith('/notifications/counts')) return new Response(JSON.stringify({ counts: { unacknowledged: 0 } }), { status: 200 });
+      if (url.endsWith('/auth/logout')) {
+        logoutRequests++;
+        if (mode === 'network') throw new TypeError('offline');
+        if (mode === 'server') return new Response(JSON.stringify({ error: { code: 'server_error', message: 'error' } }), { status: 503 });
+        if (mode === 'unauthorized') return new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'error' } }), { status: 401 });
+        return new Response(null, { status: 204 });
+      }
+      return fetchStub(input, init);
+    }) as typeof fetch;
+    const wrap = () => createElement(AuthProvider, null,
+      createElement(router.MemoryRouter, { initialEntries: ['/'] },
+        createElement(router.Routes, null,
+          createElement(router.Route, { path: '/', element: createElement(Layout) }),
+          createElement(router.Route, { path: '/login', element: createElement('div', null, 'صفحة الدخول بعد الخروج') }))));
+    const first = await mountPage(async () => ({ default: wrap }));
+    await clickByText(first.host, 'خروج');
+    check('فشل الشبكة يُظهر خطأ ويحافظ على المستخدم', (first.host.textContent ?? '').includes('تعذّر تسجيل الخروج') && (first.host.textContent ?? '').includes('اختبار الخروج'));
+    mode = 'server';
+    await clickByText(first.host, 'خروج');
+    check('فشل الخادم يحافظ على إمكانية إعادة المحاولة', (first.host.textContent ?? '').includes('تعذّر تسجيل الخروج') && logoutRequests === 2);
+    mode = 'success';
+    await clickByText(first.host, 'خروج');
+    check('إعادة المحاولة الناجحة تفتح الدخول', (first.host.textContent ?? '').includes('صفحة الدخول بعد الخروج') && logoutRequests === 3);
+    await act(async () => first.root.unmount());
+    mode = 'unauthorized'; logoutRequests = 0;
+    const second = await mountPage(async () => ({ default: wrap }));
+    client.setAccessToken('preview-test-token-long-enough');
+    await clickByText(second.host, 'خروج');
+    check('401 ينهي حالة الواجهة دون تكرار الطلب', (second.host.textContent ?? '').includes('صفحة الدخول بعد الخروج') && logoutRequests === 1);
+    await act(async () => second.root.unmount());
+    client.setAccessToken(null);
+  } catch (error) {
+    failures += 1;
+    console.error('not ok - حالات تسجيل الخروج:', (error as Error).message);
+  } finally {
+    globals.fetch = fetchStub as unknown as typeof fetch;
+  }
 }
 
 check('استُدعيت بيانات الـAPI عبر الجلب المُستبدل', calls >= 4, `calls=${calls}`);
