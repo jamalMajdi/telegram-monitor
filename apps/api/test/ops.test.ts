@@ -71,6 +71,14 @@ after(async () => {
 });
 
 describe('النبض والجهوزية (P4-ب)', () => {
+  it('يصدر تحذيراً عند بلوغ حد حجم القاعدة', async () => {
+    let warned = false;
+    const service = new OpsServiceClass({ store: new PgOpsStoreClass(), databaseWarningMiB: 1, warnDatabaseSize: () => { warned = true; } });
+    const size = await service.checkDatabaseSize();
+    assert.equal(size.warning, true);
+    assert.equal(warned, true);
+  });
+
   it('/healthz عام ومختصر بلا تفاصيل داخلية', async () => {
     const res = await fetch(`${server.baseUrl}/healthz`);
     assert.equal(res.status, 200);
@@ -150,6 +158,10 @@ describe('مقاييس المدير (Q17)', () => {
     assert.ok(metrics.ingest);
     assert.ok(Array.isArray(metrics.heartbeats));
     assert.equal(metrics.staleAfterSeconds, 120);
+    const size = metrics.databaseSize as { bytes: number; warningThresholdBytes: number; warning: boolean };
+    assert.ok(size.bytes > 0);
+    assert.equal(size.warningThresholdBytes, 350 * 1024 * 1024);
+    assert.equal(size.warning, size.bytes >= size.warningThresholdBytes);
   });
 
   it('تعكس أرقاماً فعلية: طابور معلّق، نافذة محاولات، وحسابات', async () => {

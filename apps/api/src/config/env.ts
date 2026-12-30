@@ -28,6 +28,15 @@ const envSchema = z.object({
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(5000),
 
+  // سقوف احتفاظ عالمية: تخصيص المستخدم/النظام الأقصر يبقى محترماً.
+  RETENTION_CONTENT_MAX_HOURS: z.coerce.number().int().min(1).max(2160).default(48),
+  RETENTION_DELIVERY_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
+  RETENTION_ERROR_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
+  RETENTION_AUDIT_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  RETENTION_OUTBOX_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
+  RETENTION_RUNS_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
+  DB_SIZE_WARNING_MIB: z.coerce.number().int().min(1).max(10000000).default(350),
+
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(10080).default(480),
   SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).max(8760).default(720),
   SESSION_COOKIE_NAME: z.string().regex(/^[A-Za-z0-9_-]{3,40}$/).default('tg_sid'),
@@ -90,8 +99,8 @@ const envSchema = z.object({
   TG_MAX_SOURCES_PER_ACCOUNT: z.coerce.number().int().min(1).max(500).default(25),
   /** الخطوة الرابعة: تمكين/تعطيل محرّك الالتقاط (لا يمسّ الاتصال ولا المصادر). */
   TG_INGEST_ENABLED: booleanish.default(true),
-  /** مدة الاحتفاظ بهويات الرسائل (منع التكرار) بالأيام — قرار معتمد: 30 يوماً قابلة للضبط. */
-  TG_INGEST_IDENTITY_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  /** مدة الاحتفاظ بهويات الرسائل (منع التكرار) بالأيام — افتراضياً 14 يوماً قابلة للضبط. */
+  TG_INGEST_IDENTITY_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
   /** عدد محاولات حفظ هوية الرسالة قبل إعلان الفشل وتثبيت نقطة الاستئناف. */
   TG_INGEST_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
   /** فاصل تنظيف الهويات المنتهية بالدقائق. */

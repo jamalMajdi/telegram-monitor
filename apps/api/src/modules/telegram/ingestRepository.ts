@@ -295,10 +295,24 @@ export class PgIngestStore implements IngestStore {
   }
 
   async purgeIdentitiesOlderThan(days: number): Promise<number> {
-    const res = await query(
-      `delete from message_identity where first_seen_at < now() - make_interval(days => $1::int)`,
-      [days],
-    );
-    return res.rowCount ?? 0;
+    return withTransaction(async (client) => {
+      // قفل الهوية قبل الفحص النهائي يمنع إضافة تسليم متزامن ثم حذفه بالتسلسل.
+      const candidates = await client.query<{ id: string }>(
+        `select i.id from message_identity i
+          where i.first_seen_at < now() - make_interval(days => $1::int)
+            and not exists (select 1 from deliveries d where d.identity_id = i.id)
+          order by i.first_seen_at
+          limit 1000 for update of i skip locked`,
+        [days],
+      );
+      if (candidates.rows.length === 0) return 0;
+      // لقطة جديدة بعد القفل: قد يكون تسليم قد اكتمل قبل الاستحواذ على القفل.
+      const res = await client.query(
+        `delete from message_identity i where i.id = any($1::uuid[])
+          and not exists (select 1 from deliveries d where d.identity_id = i.id)`,
+        [candidates.rows.map((row) => row.id)],
+      );
+      return res.rowCount ?? 0;
+    });
   }
 }

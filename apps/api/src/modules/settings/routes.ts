@@ -48,7 +48,7 @@ settingsRouter.get(
     res.json({
       settings: {
         contentRetentionHours: row?.content_retention_hours ?? 48,
-        deliveryRetentionDays: row?.delivery_retention_days ?? 90,
+        deliveryRetentionDays: row?.delivery_retention_days ?? 14,
         notifications: row?.notifications ?? {},
         processing: row?.processing ?? {},
         attribution: {

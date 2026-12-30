@@ -24,6 +24,7 @@ export interface ReadinessReport {
 }
 
 export interface OpsMetrics extends ReadinessReport {
+  databaseSize: { bytes: number | null; warningThresholdBytes: number; warning: boolean | null };
   deliveries24h: { published: number; failed: number; uncertain: number; partial: number; blocked: number };
   attempts1h: { retryable: number; permanent: number; uncertain: number; total: number };
   ingest: {
@@ -40,8 +41,10 @@ export interface OpsMetrics extends ReadinessReport {
 export class OpsService {
   constructor(
     private readonly deps: {
-      store: Pick<OpsStore, 'upsertHeartbeat' | 'listHeartbeats' | 'queue' | 'deliveryWindow' | 'attemptWindow' | 'ingest'>;
+      store: Pick<OpsStore, 'upsertHeartbeat' | 'listHeartbeats' | 'queue' | 'deliveryWindow' | 'attemptWindow' | 'ingest' | 'databaseSizeBytes'>;
       staleAfterSeconds?: number;
+      databaseWarningMiB?: number;
+      warnDatabaseSize?: (bytes: number, thresholdBytes: number) => void;
       clock?: () => number;
     },
   ) {}
@@ -96,16 +99,29 @@ export class OpsService {
     };
   }
 
+  async checkDatabaseSize(): Promise<{ bytes: number; warningThresholdBytes: number; warning: boolean }> {
+    const bytes = await this.deps.store.databaseSizeBytes();
+    const warningThresholdBytes = (this.deps.databaseWarningMiB ?? env.DB_SIZE_WARNING_MIB) * 1024 * 1024;
+    const warning = bytes >= warningThresholdBytes;
+    if (warning) {
+      if (this.deps.warnDatabaseSize) this.deps.warnDatabaseSize(bytes, warningThresholdBytes);
+      else logger.warn({ databaseSizeBytes: bytes, warningThresholdBytes }, 'حجم قاعدة البيانات تجاوز حد التحذير');
+    }
+    return { bytes, warningThresholdBytes, warning };
+  }
+
   async metrics(): Promise<OpsMetrics> {
-    const [readiness, deliveries, attempts, ingest, heartbeats] = await Promise.all([
+    const [readiness, deliveries, attempts, ingest, heartbeats, databaseSize] = await Promise.all([
       this.readiness(),
       this.deps.store.deliveryWindow(24),
       this.deps.store.attemptWindow(1),
       this.deps.store.ingest(),
       this.deps.store.listHeartbeats(),
+      this.checkDatabaseSize().catch(() => ({ bytes: null, warningThresholdBytes: (this.deps.databaseWarningMiB ?? env.DB_SIZE_WARNING_MIB) * 1024 * 1024, warning: null })),
     ]);
     return {
       ...readiness,
+      databaseSize,
       deliveries24h: deliveries,
       attempts1h: attempts,
       ingest: {

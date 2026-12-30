@@ -95,6 +95,160 @@ describe('سياسات الاحتفاظ (Q23)', () => {
     assert.equal(kept.rowCount, 1, 'التسليم الحيّ لا يُحذف مهما طال عمره');
   });
 
+  it('يحمي هوية أي تسليم حي أو منتهٍ إلى حين تنظيف التسليم نفسه', async () => {
+    const h = await scenario.create();
+    const identity = await server.sql<{ id: string }>(
+      `insert into message_identity (user_id, source_id, account_id, peer_type, peer_id, telegram_message_id, first_seen_at)
+       values ($1, $2, $3, 'channel', $4, 990099, now() - interval '30 days') returning id`,
+      [h.userId, h.sourceId, h.accountId, h.peerId],
+    );
+    const id = identity.rows[0]!.id;
+    const delivery = await server.sql<{ id: string }>(
+      `insert into deliveries (user_id, identity_id, destination_id, status, created_at)
+       values ($1, $2, $3, 'queued', now() - interval '30 days') returning id`,
+      [h.userId, id, h.destinationId],
+    );
+    const { PgIngestStore } = await import('../src/modules/telegram/ingestRepository.js');
+    const ingest = new PgIngestStore();
+    await ingest.purgeIdentitiesOlderThan(14);
+    assert.equal((await server.sql('select 1 from message_identity where id = $1', [id])).rowCount, 1);
+    assert.equal((await server.sql('select 1 from deliveries where id = $1', [delivery.rows[0]!.id])).rowCount, 1);
+    await server.sql("update deliveries set status = 'published' where id = $1", [delivery.rows[0]!.id]);
+    await ingest.purgeIdentitiesOlderThan(14);
+    assert.equal((await server.sql('select 1 from message_identity where id = $1', [id])).rowCount, 1);
+    const { PgRetentionStore } = await import('../src/modules/retention/retentionRepository.js');
+    await new PgRetentionStore().purgeExpiredDeliveries();
+    await ingest.purgeIdentitiesOlderThan(14);
+    assert.equal((await server.sql('select 1 from message_identity where id = $1', [id])).rowCount, 0);
+  });
+
+  it('لا يحذف هوية يضاف إليها تسليم في معاملة متزامنة', async () => {
+    const h = await scenario.create();
+    const row = await server.sql<{ id: string }>(
+      `insert into message_identity (user_id, source_id, account_id, peer_type, peer_id, telegram_message_id, first_seen_at)
+       values ($1, $2, $3, 'channel', $4, 990098, now() - interval '30 days') returning id`,
+      [h.userId, h.sourceId, h.accountId, h.peerId],
+    );
+    const id = row.rows[0]!.id;
+    const { getPool } = await import('../src/db/pool.js');
+    const connection = await getPool().connect();
+    try {
+      await connection.query('begin');
+      await connection.query(
+        `insert into deliveries (user_id, identity_id, destination_id, status) values ($1, $2, $3, 'queued')`,
+        [h.userId, id, h.destinationId],
+      );
+      const { PgIngestStore } = await import('../src/modules/telegram/ingestRepository.js');
+      await new PgIngestStore().purgeIdentitiesOlderThan(14);
+      await connection.query('commit');
+      assert.equal((await server.sql('select 1 from message_identity where id = $1', [id])).rowCount, 1);
+      assert.equal((await server.sql('select 1 from deliveries where identity_id = $1', [id])).rowCount, 1);
+    } finally {
+      await connection.query('rollback').catch(() => undefined);
+      connection.release();
+    }
+  });
+
+  it('يطبق سقف المحتوى على الصفوف القديمة المخزنة قبل تعديل الإعدادات', async () => {
+    const h = await scenario.create();
+    const row = await server.sql<{ id: string }>(
+      `insert into message_identity (user_id, source_id, account_id, peer_type, peer_id, telegram_message_id)
+       values ($1, $2, $3, 'channel', $4, 990097) returning id`,
+      [h.userId, h.sourceId, h.accountId, h.peerId],
+    );
+    await server.sql(
+      `insert into message_content (identity_id, message_text, text_length, content_hash, created_at, retention_expires_at)
+       values ($1, 'old', 3, repeat('a', 64), now() - interval '49 hours', now() + interval '10 days')`,
+      [row.rows[0]!.id],
+    );
+    const { PgMessageProcessingStore } = await import('../src/modules/processing/messageProcessingRepository.js');
+    await new PgMessageProcessingStore().purgeExpiredContent();
+    assert.equal((await server.sql('select 1 from message_content where identity_id = $1', [row.rows[0]!.id])).rowCount, 0);
+  });
+
+  it('ينظف صندوق الصادر القديم ويحمي الرسالة ذات الحيازة النشطة', async () => {
+    const inserted = await server.sql<{ id: string; template: string }>(
+      `insert into notification_outbox (recipient, template, status, created_at, lease_expires_at)
+       values ('test@example.test', 'old.pending', 'pending', now() - interval '8 days', null),
+              ('test@example.test', 'old.sent', 'sent', now() - interval '8 days', null),
+              ('test@example.test', 'old.active', 'pending', now() - interval '8 days', now() + interval '5 minutes'),
+              ('test@example.test', 'new.pending', 'pending', now(), null)
+       returning id, template`,
+    );
+    const { PgRetentionStore } = await import('../src/modules/retention/retentionRepository.js');
+    await new PgRetentionStore().purgeOutbox(7);
+    const rows = await server.sql<{ template: string }>('select template from notification_outbox where id = any($1::uuid[])', [inserted.rows.map((r) => r.id)]);
+    assert.deepEqual(rows.rows.map((r) => r.template).sort(), ['new.pending', 'old.active']);
+  });
+
+  it('ينظف سجلات التشغيل القديمة ويترك الحديثة', async () => {
+    const rows = await server.sql<{ id: string }>(
+      `insert into retention_runs (policy, started_at, finished_at)
+       values ('content', now() - interval '15 days', now() - interval '15 days'),
+              ('content', now() - interval '1 day', now() - interval '1 day') returning id`,
+    );
+    const { PgRetentionStore } = await import('../src/modules/retention/retentionRepository.js');
+    await new PgRetentionStore().purgeRetentionRuns(14);
+    assert.equal((await server.sql('select 1 from retention_runs where id = $1', [rows.rows[0]!.id])).rowCount, 0);
+    assert.equal((await server.sql('select 1 from retention_runs where id = $1', [rows.rows[1]!.id])).rowCount, 1);
+  });
+
+  it('يفرض سقف التسليمات حتى على إعداد مستخدم أطول', async () => {
+    const h = await scenario.create();
+    await server.sql('update user_settings set delivery_retention_days = 90 where user_id = $1', [h.userId]);
+    const identity = await server.sql<{ id: string }>(
+      `insert into message_identity (user_id, source_id, account_id, peer_type, peer_id, telegram_message_id)
+       values ($1, $2, $3, 'channel', $4, 990096) returning id`,
+      [h.userId, h.sourceId, h.accountId, h.peerId],
+    );
+    const delivery = await server.sql<{ id: string }>(
+      `insert into deliveries (user_id, identity_id, destination_id, status, created_at)
+       values ($1, $2, $3, 'failed', now() - interval '15 days') returning id`,
+      [h.userId, identity.rows[0]!.id, h.destinationId],
+    );
+    const { PgRetentionStore } = await import('../src/modules/retention/retentionRepository.js');
+    await new PgRetentionStore().purgeExpiredDeliveries();
+    assert.equal((await server.sql('select 1 from deliveries where id = $1', [delivery.rows[0]!.id])).rowCount, 0);
+    assert.equal(Number((await server.sql<{ days: number }>('select delivery_retention_days as days from user_settings where user_id = $1', [h.userId])).rows[0]!.days), 90);
+  });
+
+  it('يعيد فحص حالة التسليم بعد انتظار تعديل متزامن إلى حالة حية', async () => {
+    const h = await scenario.create();
+    const identity = await server.sql<{ id: string }>(
+      `insert into message_identity (user_id, source_id, account_id, peer_type, peer_id, telegram_message_id)
+       values ($1, $2, $3, 'channel', $4, 990095) returning id`,
+      [h.userId, h.sourceId, h.accountId, h.peerId],
+    );
+    const delivery = await server.sql<{ id: string }>(
+      `insert into deliveries (user_id, identity_id, destination_id, status, created_at)
+       values ($1, $2, $3, 'failed', now() - interval '30 days') returning id`,
+      [h.userId, identity.rows[0]!.id, h.destinationId],
+    );
+    const { getPool } = await import('../src/db/pool.js');
+    const connection = await getPool().connect();
+    try {
+      await connection.query('begin');
+      await connection.query("update deliveries set status = 'queued' where id = $1", [delivery.rows[0]!.id]);
+      const { PgRetentionStore } = await import('../src/modules/retention/retentionRepository.js');
+      const pending = new PgRetentionStore().purgeExpiredDeliveries();
+      let blocked = false;
+      for (let i = 0; i < 100 && !blocked; i++) {
+        const result = await server.sql<{ count: string }>(
+          `select count(*)::text as count from pg_stat_activity
+            where wait_event_type = 'Lock' and query like '%delete from deliveries d using user_settings%'`,
+        );
+        blocked = Number(result.rows[0]!.count) > 0;
+      }
+      assert.equal(blocked, true, 'يجب أن ينتظر الحذف المعاملة المتزامنة');
+      await connection.query('commit');
+      await pending;
+      assert.equal((await server.sql('select 1 from deliveries where id = $1', [delivery.rows[0]!.id])).rowCount, 1);
+    } finally {
+      await connection.query('rollback').catch(() => undefined);
+      connection.release();
+    }
+  });
+
   it('تحترم احتفاظ المستخدم المخصص للتسليمات', async () => {
     const h = await scenario.create();
     await server.sql('update user_settings set delivery_retention_days = 7 where user_id = $1', [h.userId]);
@@ -173,17 +327,17 @@ describe('سجل التشغيل (retention_runs)', () => {
     );
 
     const result = await retention.runCycle('scheduler');
-    assert.equal(result.runs.length, 5, 'خمس سياسات: محتوى، هويات، تسليمات، أخطاء، تدقيق');
+    assert.equal(result.runs.length, 7, 'سبع سياسات تشمل صندوق الصادر وسجلات التشغيل');
     assert.deepEqual(
       result.runs.map((run) => run.policy),
-      ['content', 'identities', 'deliveries', 'error_events', 'audit_events'],
+      ['content', 'identities', 'deliveries', 'error_events', 'audit_events', 'outbox', 'retention_runs'],
     );
     assert.ok(result.runs.every((run) => run.errorCode === null));
 
     const runs = await server.sql<{ policy: string; triggered_by: string; deleted: number; finished_at: Date | null }>(
       'select policy, triggered_by, deleted, finished_at from retention_runs order by id',
     );
-    assert.equal(runs.rows.length, 5);
+    assert.equal(runs.rows.length, 7);
     assert.ok(runs.rows.every((row) => row.finished_at instanceof Date));
     assert.ok(runs.rows.every((row) => row.triggered_by === 'scheduler'));
     const errorsRun = runs.rows.find((row) => row.policy === 'error_events');
@@ -193,7 +347,7 @@ describe('سجل التشغيل (retention_runs)', () => {
   it('لا تتداخل الدورات: النداء المتزامن الثاني يُتجاهل', async () => {
     const [first, second] = await Promise.all([retention.runCycle('scheduler'), retention.runCycle('scheduler')]);
     const total = first.runs.length + second.runs.length;
-    assert.equal(total, 5, 'دورة واحدة فقط تُنفَّذ فعلياً');
+    assert.equal(total, 7, 'دورة واحدة فقط تُنفَّذ فعلياً');
   });
 
   it('فشل سياسة لا يوقف البقية ويُسجَّل برمز آلي', async () => {
@@ -210,7 +364,7 @@ describe('سجل التشغيل (retention_runs)', () => {
     assert.equal(content?.errorCode, 'timeout');
     assert.equal(content?.deleted, 0);
     const others = result.runs.filter((run) => run.policy !== 'content');
-    assert.equal(others.length, 4, 'بقية السياسات نُفِّذت رغم الفشل');
+    assert.equal(others.length, 6, 'بقية السياسات نُفِّذت رغم الفشل');
     assert.ok(others.every((run) => run.errorCode === null));
 
     const row = await server.sql<{ error_code: string }>(
@@ -250,7 +404,7 @@ describe('واجهة الاحتفاظ للمدير', () => {
     const res = await admin.post('/api/v1/admin/retention/run', { reason: 'تنظيف يدوي بعد اختبار' });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const body = res.body as { result: { runs: { policy: string }[]; totalDeleted: number } };
-    assert.equal(body.result.runs.length, 5);
+    assert.equal(body.result.runs.length, 7);
     assert.equal(typeof body.result.totalDeleted, 'number');
 
     const runs = (await admin.get('/api/v1/admin/retention/runs?limit=10')).body as {

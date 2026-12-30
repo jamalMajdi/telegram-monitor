@@ -9,6 +9,7 @@
  */
 import type { PoolClient } from 'pg';
 import { query, withTransaction } from '../../db/pool.js';
+import { env } from '../../config/env.js';
 
 export type MessageState = 'matched' | 'ignored' | 'processed' | 'failed';
 export type IgnoreReason =
@@ -82,7 +83,7 @@ export class PgMessageProcessingStore implements ProcessingStore {
     );
     const hours = res.rows[0]?.content_retention_hours;
     // الحدود مفروضة في المخطط أيضاً؛ التقييد هنا دفاع إضافي.
-    return typeof hours === 'number' && hours >= 1 && hours <= 2160 ? hours : 48;
+    return Math.min(typeof hours === 'number' && hours >= 1 && hours <= 2160 ? hours : 48, env.RETENTION_CONTENT_MAX_HOURS);
   }
 
   async markIgnored(input: {
@@ -229,7 +230,9 @@ export class PgMessageProcessingStore implements ProcessingStore {
       const expired = await client.query<{ identity_id: string }>(
         `delete from message_content
           where retention_expires_at < now()
+             or created_at < now() - make_interval(hours => $1::int)
           returning identity_id`,
+        [env.RETENTION_CONTENT_MAX_HOURS],
       );
       const ids = expired.rows.map((row) => row.identity_id);
       if (ids.length === 0) return 0;

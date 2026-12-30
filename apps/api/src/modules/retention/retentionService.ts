@@ -9,6 +9,7 @@
  */
 import { recordErrorEvent } from '../../lib/errorLog.js';
 import { logger } from '../../lib/logger.js';
+import { env } from '../../config/env.js';
 import type { OpsService } from '../ops/opsService.js';
 import type { PgRetentionStore, RetentionPolicy, RetentionRunRow, RetentionTrigger } from './retentionRepository.js';
 
@@ -32,8 +33,8 @@ export interface RetentionCycleResult {
 }
 
 export const RETENTION_HEARTBEAT = 'retention_scheduler';
-const DEFAULT_ERROR_DAYS = 30;
-const DEFAULT_AUDIT_DAYS = 180;
+const DEFAULT_ERROR_DAYS = 14;
+const DEFAULT_AUDIT_DAYS = 30;
 
 /** رموز الفشل: آلية قصيرة تصلح لـ`retention_runs.error_code` (بلا نصوص حرة). */
 function errorCodeOf(err: unknown): string {
@@ -63,8 +64,13 @@ export class RetentionService {
           .heartbeat(RETENTION_HEARTBEAT, this.instance, { owner: this.instance })
           .catch(() => undefined);
       }
-      const errorDays = await this.deps.store.systemDays('system.error_events_retention_days', DEFAULT_ERROR_DAYS);
-      const auditDays = await this.deps.store.systemDays('system.audit_retention_days', DEFAULT_AUDIT_DAYS);
+      if (this.deps.ops) {
+        await this.deps.ops.checkDatabaseSize().catch(() => {
+          logger.warn('تعذّر فحص حجم قاعدة البيانات');
+        });
+      }
+      const errorDays = Math.min(await this.deps.store.systemDays('system.error_events_retention_days', DEFAULT_ERROR_DAYS), env.RETENTION_ERROR_MAX_DAYS);
+      const auditDays = Math.min(await this.deps.store.systemDays('system.audit_retention_days', DEFAULT_AUDIT_DAYS), env.RETENTION_AUDIT_MAX_DAYS);
 
       const policies: { policy: RetentionPolicy; run: () => Promise<number> }[] = [
         { policy: 'content', run: () => this.deps.purgeContent() },
@@ -72,6 +78,8 @@ export class RetentionService {
         { policy: 'deliveries', run: () => this.deps.store.purgeExpiredDeliveries() },
         { policy: 'error_events', run: () => this.deps.store.purgeErrorEvents(errorDays) },
         { policy: 'audit_events', run: () => this.deps.store.purgeAuditEvents(auditDays) },
+        { policy: 'outbox', run: () => this.deps.store.purgeOutbox(env.RETENTION_OUTBOX_DAYS) },
+        { policy: 'retention_runs', run: () => this.deps.store.purgeRetentionRuns(env.RETENTION_RUNS_DAYS) },
       ];
 
       const runs: RetentionCycleResult['runs'] = [];

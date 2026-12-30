@@ -5,13 +5,16 @@
  * (تقرير أثر) حتى يُسجَّل ما حُذف فعلاً لا ما نُوي حذفه.
  */
 import { query, withTransaction } from '../../db/pool.js';
+import { env } from '../../config/env.js';
 
 export type RetentionPolicy =
   | 'content'
   | 'identities'
   | 'deliveries'
   | 'error_events'
-  | 'audit_events';
+  | 'audit_events'
+  | 'outbox'
+  | 'retention_runs';
 export type RetentionTrigger = 'scheduler' | 'admin' | 'user';
 
 export interface RetentionRunRow {
@@ -112,18 +115,36 @@ export class PgRetentionStore {
    */
   async purgeExpiredDeliveries(): Promise<number> {
     const res = await query<{ total: number }>(
-      `with candidates as (
-         select d.id
-           from deliveries d
-           join user_settings s on s.user_id = d.user_id
-          where d.status::text not in ${LIVE_DELIVERY_STATUSES}
-            and d.created_at < now() - make_interval(days => s.delivery_retention_days)
-       ), removed as (
-         delete from deliveries where id in (select id from candidates) returning 1
+      `with removed as (
+         delete from deliveries d using user_settings s
+          where s.user_id = d.user_id
+            and d.status::text not in ${LIVE_DELIVERY_STATUSES}
+            and d.created_at < now() - make_interval(days => least(s.delivery_retention_days, $1::int))
+         returning 1
        )
        select count(*)::int as total from removed`,
+      [env.RETENTION_DELIVERY_MAX_DAYS],
     );
     return Number(res.rows[0]?.total ?? 0);
+  }
+
+  /** حتى المعلّق يُحذف بعد المدة، لكن لا نلمس رسالة ذات حيازة نشطة. */
+  async purgeOutbox(days: number): Promise<number> {
+    const res = await query(
+      `delete from notification_outbox
+        where created_at < now() - make_interval(days => $1::int)
+          and (lease_expires_at is null or lease_expires_at < now())`,
+      [days],
+    );
+    return res.rowCount ?? 0;
+  }
+
+  async purgeRetentionRuns(days: number): Promise<number> {
+    const res = await query(
+      `delete from retention_runs where started_at < now() - make_interval(days => $1::int)`,
+      [days],
+    );
+    return res.rowCount ?? 0;
   }
 
   async purgeErrorEvents(days: number): Promise<number> {

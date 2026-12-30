@@ -42,6 +42,7 @@ export interface IngestSnapshot {
 }
 
 export interface OpsStore {
+  databaseSizeBytes(): Promise<number>;
   upsertHeartbeat(input: { name: string; instance: string; meta: Record<string, unknown> }): Promise<void>;
   listHeartbeats(): Promise<HeartbeatRow[]>;
   queue(): Promise<QueueSnapshot>;
@@ -51,6 +52,13 @@ export interface OpsStore {
 }
 
 export class PgOpsStore implements OpsStore {
+  async databaseSizeBytes(): Promise<number> {
+    const result = await query<{ bytes: string }>('select pg_database_size(current_database())::text as bytes');
+    const size = Number(result.rows[0]?.bytes);
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('invalid database size');
+    return size;
+  }
+
   async upsertHeartbeat(input: { name: string; instance: string; meta: Record<string, unknown> }): Promise<void> {
     await query(
       `insert into worker_heartbeats (name, instance, last_seen_at, meta)

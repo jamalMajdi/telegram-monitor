@@ -428,7 +428,7 @@ describe('محرّك الالتقاط', () => {
 
     const status = await api.get('/api/v1/telegram/ingest/status');
     const payload = status.body as { identityRetentionDays: number; enabled: boolean; since: string };
-    assert.equal(payload.identityRetentionDays, 30);
+    assert.equal(payload.identityRetentionDays, 14);
     assert.equal(payload.enabled, true);
     assert.ok(payload.since);
   });
