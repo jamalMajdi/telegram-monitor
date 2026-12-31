@@ -131,7 +131,7 @@ export class MessageProcessingService {
       }
 
       // 3) المطابقة: كشف التكرار وتسجيله، ثم منع توجيه النسخة المكررة تلقائياً.
-      const isRepeat = await this.deps.store.isRepeatContent({
+      let isRepeat = await this.deps.store.isRepeatContent({
         userId: input.userId,
         identityId: input.identityId,
         contentHash: prepared.contentHash,
@@ -158,7 +158,7 @@ export class MessageProcessingService {
         })),
       }));
 
-      await this.deps.store.saveMatch({
+      const savedMatch = await this.deps.store.saveMatch({
         userId: input.userId,
         identityId: input.identityId,
         sourceId: input.sourceId,
@@ -170,6 +170,7 @@ export class MessageProcessingService {
         retentionHours: await this.retentionHours(input.userId),
         serviceCategoryMatch: Boolean(categoryConfig && serviceCategory !== 'unrelated'),
       });
+      if (savedMatch) isRepeat = savedMatch.isRepeat;
 
       // 4) الاستخراج (5-ج): بعد تثبيت المحتوى والمطابقات، وفي معاملة مستقلة.
       if (this.deps.extraction) {

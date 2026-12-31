@@ -9,6 +9,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../../lib/http.js';
 import { currentAuth, requireAuth, requireRole } from '../../middleware/auth.js';
 import { logger } from '../../lib/logger.js';
+import { env } from '../../config/env.js';
 import type { OpsService } from './opsService.js';
 
 /** مسارات عامة تُركَّب قبل المصادقة (فحص حياة/جهوزية فقط). */
@@ -46,6 +47,13 @@ export function createPublicOpsRouter(ops: OpsService): Router {
 export function createAdminOpsRouter(ops: OpsService): Router {
   const router = Router();
   router.use(requireAuth, requireRole('admin'));
+
+  router.get('/source-quality', asyncHandler(async (req, res) => {
+    currentAuth(req);
+    const days = req.query.days === undefined ? '7' : req.query.days;
+    if (days !== '7' && days !== '14') { res.status(400).json({ error:'invalid_window' }); return; }
+    res.json({ days: Number(days), identityRetentionDays: env.TG_INGEST_IDENTITY_RETENTION_DAYS, countsBasedOnRetainedData: true, sources: await ops.sourceQuality(days === '14' ? 14 : 7) });
+  }));
 
   router.get(
     '/metrics',

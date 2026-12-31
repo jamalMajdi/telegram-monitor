@@ -228,3 +228,24 @@ it('قفل البصمة يمنع تسليم نسختين عند السباق ب�
   const deliveries=await server.sql('select identity_id from deliveries where identity_id=any($1::uuid[])',[ids]);
   assert.equal(deliveries.rowCount,1);
 });
+
+it('يحفظ الوسم والهاشتاقات والأزرار ضمن خطة المنشور ويُرسلها إلى Bot API',async()=>{
+  const id=await scenario.emit(h,'عاجل أحتاج مبرمج يسوي لي موقع Flutter لمتجر خاص',{
+    id:'11223344',username:'client_public',displayName:'عميل',postAuthor:null,
+  });
+  let parts:any[]=[];
+  for(let i=0;i<200;i++){
+    const r=await server.sql('select p.text,p.reply_markup from delivery_parts p join deliveries d on d.id=p.delivery_id where d.identity_id=$1 order by p.part_index',[id]);
+    if(r.rowCount){parts=r.rows;break}await new Promise(r=>setTimeout(r,25));
+  }
+  assert.ok(parts.length>0); assert.match(parts[0].text,/^🔥 طلب عاجل \/ مدفوع/);
+  assert.match(parts.map(x=>x.text).join('\n'),/#Flutter/);
+  const keyboard=parts[parts.length-1].reply_markup;
+  assert.equal(keyboard.inline_keyboard[0][0].url,'https://t.me/client_public');
+  assert.match(keyboard.inline_keyboard[1][0].url,/^https:\/\/t\.me\/pub_src_\d+\/\d+$/);
+  const {HttpBotApiClient}=await import('../src/modules/publishing/botApiClient.js');
+  let body:any;
+  const client=new HttpBotApiClient({fetchImpl:async (_url,options)=>{body=JSON.parse(String(options?.body));return new Response(JSON.stringify({ok:true,result:{message_id:123,chat:{id:456}}}),{status:200})}});
+  await client.sendMessage('fake',{chatId:'456',text:'test',replyMarkup:keyboard});
+  assert.deepEqual(body.reply_markup,keyboard);
+});

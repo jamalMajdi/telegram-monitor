@@ -41,7 +41,7 @@ export interface OpsMetrics extends ReadinessReport {
 export class OpsService {
   constructor(
     private readonly deps: {
-      store: Pick<OpsStore, 'upsertHeartbeat' | 'listHeartbeats' | 'queue' | 'deliveryWindow' | 'attemptWindow' | 'ingest' | 'databaseSizeBytes'>;
+      store: Pick<OpsStore, 'upsertHeartbeat' | 'listHeartbeats' | 'queue' | 'deliveryWindow' | 'attemptWindow' | 'ingest' | 'databaseSizeBytes' | 'sourceQuality'>;
       staleAfterSeconds?: number;
       databaseWarningMiB?: number;
       warnDatabaseSize?: (bytes: number, thresholdBytes: number) => void;
@@ -108,6 +108,10 @@ export class OpsService {
       else logger.warn({ databaseSizeBytes: bytes, warningThresholdBytes }, 'حجم قاعدة البيانات تجاوز حد التحذير');
     }
     return { bytes, warningThresholdBytes, warning };
+  }
+
+  async sourceQuality(days: 7 | 14) {
+    return this.deps.store.sourceQuality(days);
   }
 
   async metrics(): Promise<OpsMetrics> {

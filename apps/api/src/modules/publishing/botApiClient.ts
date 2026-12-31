@@ -1,3 +1,4 @@
+import type { InlineKeyboard } from './postEnhancements.js';
 /**
  * عميل Telegram Bot API (Q2): `fetch` مدمج، مهلة صريحة، وتصنيف أخطاء حتمي.
  *
@@ -72,6 +73,7 @@ export interface SendMessageInput {
   text: string;
   /** تعطيل معاينة الروابط (منع روابط خارجية غير مقصودة). */
   disablePreview?: boolean;
+  replyMarkup?: InlineKeyboard | null;
 }
 
 export interface SendMessageResult {
@@ -172,6 +174,7 @@ export class HttpBotApiClient implements BotApiClient {
       chat_id: input.chatId,
       text: input.text,
       parse_mode: 'HTML',
+      ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {}),
       ...(input.disablePreview === false ? {} : { link_preview_options: { is_disabled: true } }),
     })) as { message_id?: unknown; chat?: { id?: unknown } };
     if (result?.message_id === undefined || result.message_id === null) {

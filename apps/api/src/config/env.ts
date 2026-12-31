@@ -31,6 +31,7 @@ const envSchema = z.object({
   // سقوف احتفاظ عالمية: تخصيص المستخدم/النظام الأقصر يبقى محترماً.
   RETENTION_CONTENT_MAX_HOURS: z.coerce.number().int().min(1).max(2160).default(48),
   RETENTION_AWAITING_REVIEW_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
+  NEAR_DEDUP_WINDOW_HOURS: z.coerce.number().int().min(1).max(168).default(48),
   DEDUP_WINDOW_DAYS: z.coerce.number().int().min(1).max(14).default(7),
   RETENTION_DELIVERY_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
   RETENTION_ERROR_MAX_DAYS: z.coerce.number().int().min(1).max(3650).default(14),

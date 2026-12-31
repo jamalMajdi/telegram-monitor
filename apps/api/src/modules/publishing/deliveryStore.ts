@@ -1,3 +1,4 @@
+import type { InlineKeyboard } from './postEnhancements.js';
 /**
  * مخزن تنفيذ التسليم (الدفعة 7-د): استحواذ الأجزاء، محاولات الإرسال، الأدلة، وقرار المراجعة.
  *
@@ -23,6 +24,7 @@ export interface ClaimedPart {
   /** وقت إنشاء التسليم: أساس سقف الست ساعات (Q12). */
   createdAt: Date;
   deliveryAttempts: number;
+  replyMarkup?: InlineKeyboard | null;
 }
 
 export interface AttemptPatch {
@@ -166,6 +168,7 @@ export class PgDeliveryStore implements DeliveryStore {
       delivery_id: string;
       created_at: Date;
       delivery_attempts: number;
+      reply_markup: InlineKeyboard | null;
     }>(
       `with candidate as (
          select p.id as part_id, p.delivery_id, d.created_at
@@ -194,7 +197,7 @@ export class PgDeliveryStore implements DeliveryStore {
                 last_error_code = null
            from candidate c
           where p.id = c.part_id
-          returning p.id, p.delivery_id, p.part_index, p.text, p.text_hash, p.attempts
+          returning p.id, p.delivery_id, p.part_index, p.text, p.text_hash, p.attempts, p.reply_markup
        ), delivery_claim as (
          update deliveries d
             set status = 'sending',
@@ -207,7 +210,7 @@ export class PgDeliveryStore implements DeliveryStore {
        )
        select pc.id as part_id, pc.part_index, pc.text, pc.text_hash, pc.attempts as attempt_no,
               dc.user_id, dc.destination_id, dc.created_at, dc.attempts as delivery_attempts,
-              dest.chat_id::text as chat_id, pc.delivery_id
+              dest.chat_id::text as chat_id, pc.delivery_id, pc.reply_markup
          from part_claim pc
          join delivery_claim dc on dc.id = pc.delivery_id
          join destinations dest on dest.id = dc.destination_id`,
@@ -227,6 +230,7 @@ export class PgDeliveryStore implements DeliveryStore {
       chatId: String(row.chat_id),
       createdAt: row.created_at,
       deliveryAttempts: Number(row.delivery_attempts),
+      replyMarkup: row.reply_markup,
     };
   }
 

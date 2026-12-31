@@ -7,6 +7,7 @@
  * - فشل التخطيط (طويل/فارغ/فشل حجب) يُغلق التسليم `blocked` بسببه، ولا يُرسل شيء.
  */
 import { createHash } from 'node:crypto';
+import { postEnhancements, postKeyboard } from './postEnhancements.js';
 import { logger } from '../../lib/logger.js';
 import { contactsLine } from '../processing/templateRenderer.js';
 import { detectContacts, maskContact } from '../processing/extraction/contactDetector.js';
@@ -109,8 +110,9 @@ export class DeliveryPlanner {
         'لم يُنتج القالب أي حقل — عُرض النص الأصلي بدل نشر قالب فارغ',
       );
     }
+    const decoration = context.servicePost ? postEnhancements(context.messageText ?? '', context.caption ?? '') : { priority:false, hashtags:[] };
     const result = planPost({
-      source,
+      source: { ...source, ...decoration },
       maxParts: context.maxParts,
       policy: context.lengthPolicy,
       footer,
@@ -133,6 +135,7 @@ export class DeliveryPlanner {
       userId,
       charsTotal: result.charsTotal,
       maskingRewrites: result.maskingRewrites,
+      keyboard: context.servicePost ? postKeyboard(attributionContext, attributionContext.source.peerType === 'channel') : null,
       parts: result.parts.map((part) => ({
         index: part.index,
         html: part.html,

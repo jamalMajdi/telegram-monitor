@@ -38,6 +38,8 @@ export interface PostSource {
   /** اسم القالب (يُستخدم عنواناً)، أو اسم التصنيف عند غيابه. */
   title: string | null;
   fields: PostField[];
+  priority?: boolean;
+  hashtags?: string[];
 }
 
 export type PlanFailureReason = 'too_long' | 'masking_failed' | 'empty';
@@ -151,12 +153,14 @@ export function buildLines(
   if (!hasContent) return { ok: false, reason: 'empty' };
 
   const lines: Line[] = [];
+  if (source.priority) lines.push(boldLine(null, '🔥 طلب عاجل / مدفوع'));
   const title = source.title?.trim();
   if (title) {
     lines.push(boldLine(null, `${TITLE_EMOJI} ${title}`));
     lines.push({ html: SEPARATOR, visibleLength: htmlVisibleLength(SEPARATOR) });
   }
   lines.push(...contentLines);
+  if (source.hashtags?.length) lines.push(boldLine(null, source.hashtags.join(' ')));
   const usableFooter = footer.filter((line) => line.visibleLength > 0);
   if (usableFooter.length > 0) {
     // فاصل خفيف يفصل المحتوى عن هوية المصدر/المرسل (لا يُضاف بلا تذييل).
@@ -235,7 +239,7 @@ export function planPost(input: {
     rewrites += maskedTitle.rewrites;
   }
 
-  const built = buildLines({ title: sanitizedTitle, fields: sanitizedFields }, limit, input.footer ?? []);
+  const built = buildLines({ ...input.source, title: sanitizedTitle, fields: sanitizedFields }, limit, input.footer ?? []);
   if (!built.ok) return { ok: false, reason: built.reason, parts: [], charsTotal: 0 };
 
   const parts: PlannedPart[] = [];

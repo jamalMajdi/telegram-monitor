@@ -205,3 +205,24 @@ describe('مقاييس المدير (Q17)', () => {
     assert.ok(after.deliveries24h.published >= 1, 'التسليم المنشور يظهر في نافذة 24 ساعة');
   });
 });
+
+describe('مؤشر جودة المصادر', () => {
+  it('يحسب نسبة منشورات هويات الالتقاط ويحمي API للإدارة', async () => {
+    const h=await scenario.create();
+    const first=await scenario.emit(h,'مطلوب مبرمج لعمل تجريبي منفصل أول');
+    const second=await scenario.emit(h,'مطلوب مبرمج لعمل تجريبي منفصل آخر');
+    for(let i=0;i<100;i++){
+      const rows=await server.sql("select count(*)::int n from message_identity where id=any($1::uuid[]) and state='processed'",[[first,second]]);
+      if(rows.rows[0]?.n===2)break;
+      await new Promise(r=>setTimeout(r,30));
+    }
+    await server.sql("update message_identity set is_repeat=true,publish_state='not_routed' where id=$1",[second]);
+    await server.sql("insert into deliveries(user_id,identity_id,destination_id,status,review,published_at) values($1,$2,$3,'published','not_required',now())",[h.userId,first,h.destinationId]);
+    const result=await admin.get('/api/v1/admin/source-quality?days=7');
+    assert.equal(result.status,200);
+    const found=(result.body as any).sources.find((x:any)=>x.sourceId===h.sourceId);
+    assert.equal(found.captured,2);assert.equal(found.published,1);assert.equal(found.duplicates,1);assert.equal(found.conversionRate,.5);
+    assert.equal((await h.api.get('/api/v1/admin/source-quality?days=7')).status,403);
+    assert.equal((await admin.get('/api/v1/admin/source-quality?days=30')).status,400);
+  });
+});

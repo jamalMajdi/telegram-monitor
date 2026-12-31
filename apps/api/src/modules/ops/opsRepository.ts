@@ -1,7 +1,7 @@
 /**
  * مخزن التشغيل (P4-ب): نبض العوامل، عمق الطابور، وعدّادات النشر والالتقاط.
  *
- * قيود ملزمة: لا نصوص رسائل، ولا رموز، ولا عناوين محادثات — أعداد وتواريخ وأسماء حالات فقط (D07).
+ * قيود ملزمة: لا نصوص رسائل ولا رموز. تقرير جودة المصادر المصرّح للإدارة يتضمن عنوان المصدر للتعرّف عليه.
  */
 import { query } from '../../db/pool.js';
 
@@ -41,6 +41,17 @@ export interface IngestSnapshot {
   accountsNeedsReauth: number;
 }
 
+export interface SourceQualityRow {
+  sourceId: string;
+  title: string;
+  status: string;
+  captured: number;
+  published: number;
+  rejected: number;
+  duplicates: number;
+  conversionRate: number | null;
+}
+
 export interface OpsStore {
   databaseSizeBytes(): Promise<number>;
   upsertHeartbeat(input: { name: string; instance: string; meta: Record<string, unknown> }): Promise<void>;
@@ -49,9 +60,26 @@ export interface OpsStore {
   deliveryWindow(hours: number): Promise<DeliveryWindow>;
   attemptWindow(hours: number): Promise<AttemptWindow>;
   ingest(): Promise<IngestSnapshot>;
+  sourceQuality(days: 7 | 14): Promise<SourceQualityRow[]>;
 }
 
 export class PgOpsStore implements OpsStore {
+  /** Cohort by capture time; published counts unique captured identities, not delivery parts. */
+  async sourceQuality(days: 7 | 14): Promise<SourceQualityRow[]> {
+    const result = await query<{source_id:string;title:string;status:string;captured:number;published:number;rejected:number;duplicates:number}>(
+      `select s.id source_id,s.title,s.status::text,
+        count(i.id)::int captured,
+        count(i.id) filter (where exists (select 1 from deliveries d where d.identity_id=i.id and d.status='published'))::int published,
+        count(i.id) filter (where i.state='ignored' or i.publish_state='rejected_by_ai')::int rejected,
+        count(i.id) filter (where i.is_repeat)::int duplicates
+       from telegram_sources s left join message_identity i on i.source_id=s.id and i.user_id=s.user_id
+         and i.first_seen_at >= now()-make_interval(days => $1::int)
+       group by s.id,s.title,s.status order by captured desc,s.id`, [days]);
+    return result.rows.map(r => ({sourceId:r.source_id,title:r.title,status:r.status,captured:Number(r.captured),
+      published:Number(r.published),rejected:Number(r.rejected),duplicates:Number(r.duplicates),
+      conversionRate:r.captured ? Number(r.published)/Number(r.captured) : null}));
+  }
+
   async databaseSizeBytes(): Promise<number> {
     const result = await query<{ bytes: string }>('select pg_database_size(current_database())::text as bytes');
     const size = Number(result.rows[0]?.bytes);

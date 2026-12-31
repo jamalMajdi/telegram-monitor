@@ -1,3 +1,4 @@
+import type { InlineKeyboard } from './postEnhancements.js';
 /**
  * مخزن النشر: بوتات، وجهات، مسارات، حواف توجيه، وتسليمات.
  *
@@ -275,13 +276,14 @@ export interface PlanContext {
   /** هوية المصدر والمرسل لعرضها أسفل المنشور (مع إعداداتها الفعّالة). */
   /** اختياري دفاعياً: مخزن لا يوفّر السياق يجب ألا يُسقط النشر — الهوية تظهر فقط عند توفر بياناتها. */
   attribution?: AttributionContext;
+  servicePost?: boolean;
 }
 
 export interface AttributionContext {
   /** تجاوز المسار (null = وراثة). */
   routeMode: AttributionMode | null;
   config: AttributionConfig;
-  source: { title: string | null; username: string | null; peerId: string | null; messageId?: string | null };
+  source: { title: string | null; username: string | null; peerId: string | null; messageId?: string | null; peerType?: 'channel' | 'group' | null };
   sender: { id: string | null; username: string | null; displayName: string | null; postAuthor: string | null };
 }
 
@@ -414,6 +416,7 @@ export interface PublishStore {
     parts: { index: number; html: string; visibleLength: number; textHash: string }[];
     charsTotal: number;
     maskingRewrites: number;
+    keyboard?: InlineKeyboard | null;
   }): Promise<void>;
   clearPlan(deliveryId: string, userId: string): Promise<void>;
   setDeliveryStatus(
@@ -942,6 +945,8 @@ export class PgPublishStore implements PublishStore {
       user_attribution_mode: AttributionConfig['mode'] | null;
       attribution_show_username: boolean | null;
       attribution_show_id: boolean | null;
+      source_peer_type: 'channel' | 'group' | null;
+      service_post: boolean;
     }>(
       `select dv.id as delivery_id, dv.identity_id, dv.user_id, mi.source_id, dv.template_id,
               coalesce(r.length_policy, 'split') as length_policy,
@@ -952,6 +957,9 @@ export class PgPublishStore implements PublishStore {
               coalesce(man.classification_name, auto.classification_name) as classification_name,
               mi.sender_id::text as sender_id, mi.sender_username, mi.sender_display_name, mi.post_author,
               src.title as source_title, src.username as source_username, mi.peer_id::text as source_peer_id, mi.telegram_message_id::text as source_message_id,
+              src.peer_type as source_peer_type,
+              exists (select 1 from service_category_config sc where sc.user_id=dv.user_id and sc.enabled
+                and dv.destination_id in (sc.programming_destination_id,sc.student_destination_id)) as service_post,
               us.attribution_enabled, us.attribution_mode as user_attribution_mode,
               us.attribution_show_username, us.attribution_show_id
          from deliveries dv
@@ -982,6 +990,7 @@ export class PgPublishStore implements PublishStore {
       caption: row.caption,
       retentionExpiresAt: row.retention_expires_at,
       classificationName: row.classification_name,
+      servicePost: row.service_post,
       attribution: {
         routeMode: row.attribution_mode ?? null,
         config: {
@@ -995,6 +1004,7 @@ export class PgPublishStore implements PublishStore {
           username: row.source_username ?? null,
           peerId: row.source_peer_id ?? null,
           messageId: row.source_message_id ?? null,
+          peerType: row.source_peer_type ?? null,
         },
         sender: {
           id: row.sender_id ?? null,
@@ -1058,14 +1068,15 @@ export class PgPublishStore implements PublishStore {
     parts: { index: number; html: string; visibleLength: number; textHash: string }[];
     charsTotal: number;
     maskingRewrites: number;
+    keyboard?: InlineKeyboard | null;
   }): Promise<void> {
     await withTransaction(async (client) => {
       await client.query('delete from delivery_parts where delivery_id = $1', [input.deliveryId]);
       for (const part of input.parts) {
         await client.query(
-          `insert into delivery_parts (delivery_id, part_index, text, text_hash, char_count, status)
-           values ($1, $2, $3, $4, $5, 'pending')`,
-          [input.deliveryId, part.index, part.html, part.textHash, part.visibleLength],
+          `insert into delivery_parts (delivery_id, part_index, text, text_hash, char_count, status, reply_markup)
+           values ($1, $2, $3, $4, $5, 'pending', $6::jsonb)`,
+          [input.deliveryId, part.index, part.html, part.textHash, part.visibleLength, part.index === input.parts.length && input.keyboard ? JSON.stringify(input.keyboard) : null],
         );
       }
       await client.query(

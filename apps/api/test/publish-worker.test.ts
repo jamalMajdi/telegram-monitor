@@ -496,3 +496,13 @@ describe('فاصل المحادثة', () => {
     assert.deepEqual(waits, [1200]);
   });
 });
+
+it('يمرّر العامل لوحة الأزرار المحفوظة مع الجزء إلى Bot API',async()=>{
+  const h=await scenario.create();
+  const {delivery}=await makeDelivery(h);
+  await forceSendable(delivery.id);
+  const keyboard={inline_keyboard:[[{text:'💬 تواصل مع العميل',url:'https://t.me/customer_public'}]]};
+  await server.sql('update delivery_parts set reply_markup=$2::jsonb where delivery_id=$1',[delivery.id,JSON.stringify(keyboard)]);
+  let sent:unknown=null;botApi.onSend=(input)=>{sent=input.replyMarkup};
+  try{const result=await worker.tick();assert.equal(result.ok,1);assert.deepEqual(sent,keyboard)}finally{botApi.onSend=null}
+});

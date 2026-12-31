@@ -289,7 +289,7 @@ export class DeliveryWorker {
 
     const startedAt = Date.now();
     try {
-      const sent = await this.deps.botApi.sendMessage(token, { chatId: part.chatId, text: part.text });
+      const sent = await this.deps.botApi.sendMessage(token, { chatId: part.chatId, text: part.text, replyMarkup: part.replyMarkup ?? null });
       await this.deps.store.closeAttempt(attemptId, {
         outcome: 'ok',
         httpStatus: 200,

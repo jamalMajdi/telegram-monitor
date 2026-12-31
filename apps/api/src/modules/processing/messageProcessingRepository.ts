@@ -10,6 +10,7 @@
 import type { PoolClient } from 'pg';
 import { query, withTransaction } from '../../db/pool.js';
 import { env } from '../../config/env.js';
+import { nearDuplicateSignature, NEAR_DUPLICATE_THRESHOLD } from './nearDuplicate.js';
 
 export type MessageState = 'matched' | 'ignored' | 'processed' | 'failed';
 export type IgnoreReason =
@@ -71,7 +72,7 @@ export interface ProcessingStore {
     isRepeat: boolean;
     retentionHours: number;
     serviceCategoryMatch?: boolean;
-  }): Promise<void>;
+  }): Promise<void | {isRepeat:boolean}>;
   /** يحذف المحتوى والنتائج المنتهية ويبقي الهوية والبصمة؛ يعيد العدد. */
   purgeExpiredContent(): Promise<number>;
 }
@@ -114,6 +115,11 @@ export class PgMessageProcessingStore implements ProcessingStore {
 
   async markFailed(input: { identityId: string; sourceId: string; code: string }): Promise<void> {
     await withTransaction(async (client: PoolClient) => {
+      // The owner lock is shared with the compare/insert path. A failure and a new
+      // comparison cannot observe a partially removed reservation.
+      await client.query(`select pg_advisory_xact_lock(hashtextextended('near:' || user_id::text, 0))
+        from message_identity where id=$1`, [input.identityId]);
+      await client.query('delete from near_duplicate_signatures where identity_id=$1', [input.identityId]);
       await client.query(
         `update message_identity
             set state = 'failed',
@@ -139,11 +145,40 @@ export class PgMessageProcessingStore implements ProcessingStore {
       `select exists (
          select 1 from message_identity
           where user_id = $1 and content_hash = $2 and id <> $3
+            and state <> 'failed'
             and first_seen_at > now() - make_interval(days => $4::int)
        ) as exists`,
       [input.userId, input.contentHash, input.identityId, env.DEDUP_WINDOW_DAYS],
     );
     return res.rows[0]?.exists ?? false;
+  }
+
+  async isNearRepeat(input: {userId:string;identityId:string;text:string;caption:string}): Promise<boolean> {
+    return withTransaction(client => this.nearRepeatInTransaction(client, input));
+  }
+
+  private async nearRepeatInTransaction(client: PoolClient, input: {userId:string;identityId:string;text:string;caption:string}): Promise<boolean> {
+    const signature = nearDuplicateSignature(input.text, input.caption);
+    if (!signature) return false;
+      // One short lock per owner prevents concurrent signatures from both passing.
+      await client.query("select pg_advisory_xact_lock(hashtextextended('near:' || $1::text, 0))", [input.userId]);
+      const existing = await client.query<{identity_id:string}>(`select n.identity_id from near_duplicate_signatures n
+        join message_identity origin on origin.id=n.identity_id and origin.state <> 'failed'
+        cross join lateral (select count(*)::int shared from unnest(n.tokens) t where t=any($3::int[])) overlap
+        where n.user_id=$1 and n.identity_id<>$2 and n.expires_at>now() and n.tokens && $3::int[]
+          and cardinality(n.tokens) between ceil(cardinality($3::int[])*$4::numeric) and floor(cardinality($3::int[])/$4::numeric)
+          and overlap.shared::numeric / (cardinality(n.tokens)+cardinality($3::int[])-overlap.shared) >= $4::numeric
+        order by n.expires_at desc limit 1`, [input.userId,input.identityId,signature,NEAR_DUPLICATE_THRESHOLD]);
+      const match = existing.rows[0];
+      if (match) {
+        await client.query('update near_duplicate_signatures set expires_at=now()+make_interval(hours=>$2::int) where identity_id=$1',
+          [match.identity_id, env.NEAR_DEDUP_WINDOW_HOURS]);
+        return true;
+      }
+      await client.query(`insert into near_duplicate_signatures(identity_id,user_id,tokens,expires_at)
+        values ($1,$2,$3::int[],now()+make_interval(hours=>$4::int)) on conflict (identity_id) do nothing`,
+        [input.identityId,input.userId,signature,env.NEAR_DEDUP_WINDOW_HOURS]);
+      return false;
   }
 
   async saveMatch(input: {
@@ -157,8 +192,9 @@ export class PgMessageProcessingStore implements ProcessingStore {
     isRepeat: boolean;
     retentionHours: number;
     serviceCategoryMatch?: boolean;
-  }): Promise<void> {
-    await withTransaction(async (client: PoolClient) => {
+  }): Promise<{isRepeat:boolean}> {
+    return withTransaction(async (client: PoolClient) => {
+      const isRepeat = input.isRepeat || await this.nearRepeatInTransaction(client, {userId:input.userId,identityId:input.identityId,text:input.content.text,caption:input.content.caption});
       // المحتوى: أول حفظ فقط يحسب وقت الانتهاء؛ إعادة المحاولة لا تمدّد الاحتفاظ (O06).
       await client.query(
         `insert into message_content
@@ -211,7 +247,7 @@ export class PgMessageProcessingStore implements ProcessingStore {
           input.identityId,
           input.matches.length,
           input.content.contentHash,
-          input.isRepeat,
+          isRepeat,
           input.processingVersion,
           input.normalizationVersion,
           input.serviceCategoryMatch ?? false,
@@ -224,13 +260,15 @@ export class PgMessageProcessingStore implements ProcessingStore {
                 repeat_count = repeat_count + $2::int,
                 last_ingest_error_code = null
           where id = $1`,
-        [input.sourceId, input.isRepeat ? 1 : 0],
+        [input.sourceId, isRepeat ? 1 : 0],
       );
+      return {isRepeat};
     });
   }
 
   async purgeExpiredContent(): Promise<number> {
     return withTransaction(async (client: PoolClient) => {
+      await client.query('delete from near_duplicate_signatures where expires_at < now()');
       const expired = await client.query<{ identity_id: string }>(
         `delete from message_content
           where retention_expires_at < now()
