@@ -108,12 +108,13 @@ export async function migrate(): Promise<{ applied: string[]; skipped: string[] 
   }
 }
 
-export async function migrationStatus(): Promise<
+export async function migrationStatus(options: { readOnly?: boolean } = {}): Promise<
   { filename: string; applied: boolean; appliedAt: string | null; checksumOk: boolean }[]
 > {
   const client = await getPool().connect();
   try {
-    await ensureRegistry(client);
+    if (options.readOnly) await client.query('begin read only');
+    else await ensureRegistry(client);
     const migrations = await listMigrations();
     const res = await client.query<{ filename: string; checksum: string; applied_at: Date }>(
       'select filename, checksum, applied_at from schema_migrations',
@@ -129,16 +130,18 @@ export async function migrationStatus(): Promise<
       };
     });
   } finally {
+    if (options.readOnly) await client.query('rollback').catch(() => {});
     client.release();
   }
 }
 
 const isEntrypoint = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
 if (isEntrypoint) {
-  const status = process.argv.includes('--status');
+  const readOnlyStatus = process.argv.includes('--read-only-status');
+  const status = process.argv.includes('--status') || readOnlyStatus;
   try {
     if (status) {
-      const rows = await migrationStatus();
+      const rows = await migrationStatus({ readOnly: readOnlyStatus });
       for (const r of rows) {
         console.log(
           `${r.applied ? 'مطبَّق ' : 'معلّق  '} ${r.filename}${r.appliedAt ? `  (${r.appliedAt})` : ''}` +

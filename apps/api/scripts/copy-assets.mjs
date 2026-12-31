@@ -8,7 +8,7 @@ import { cp, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const pairs = [['src/db/migrations', 'dist/db/migrations']];
+const pairs = [['src/db/migrations', 'dist/db/migrations'], ['src/db/certs', 'dist/db/certs']];
 
 for (const [from, to] of pairs) {
   const source = join(root, from);

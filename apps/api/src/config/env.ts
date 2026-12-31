@@ -25,6 +25,7 @@ const envSchema = z.object({
   WEB_DIST_DIR: z.string().default(''),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL مطلوب'),
+  DB_TLS_MODE: z.enum(['default', 'supabase-verify-full']).default('default'),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(5000),
 

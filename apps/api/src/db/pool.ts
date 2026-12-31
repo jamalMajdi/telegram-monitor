@@ -1,4 +1,6 @@
 import pg from 'pg';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 
@@ -8,12 +10,29 @@ pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v));
 
 let pool: pg.Pool | null = null;
 
+/** Strict mode must own every SSL option: pg URL parameters otherwise override `ssl`. */
+export function databaseConnectionOptions(connectionString: string, mode: 'default' | 'supabase-verify-full'): pg.PoolConfig {
+  if (mode === 'default') return { connectionString };
+  let url: URL;
+  try { url = new URL(connectionString); } catch { throw new Error('Invalid DATABASE_URL'); }
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname) {
+    throw new Error('Strict database TLS requires a PostgreSQL URL with a hostname');
+  }
+  // Reject rather than silently accept a request to weaken or override TLS.
+  const forbidden = new Set(['ssl', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'sslpassword', 'uselibpqcompat', 'host', 'hostaddr']);
+  for (const [key] of url.searchParams) {
+    if (forbidden.has(key.toLowerCase())) throw new Error('DATABASE_URL contains a conflicting TLS or host parameter');
+  }
+  const ca = readFileSync(fileURLToPath(new URL('./certs/supabase-prod-ca-2021.crt', import.meta.url)), 'utf8');
+  return { connectionString, ssl: { ca, rejectUnauthorized: true } };
+}
+
 export function getPool(): pg.Pool {
   if (!pool) {
     pool = new Pool({
       // يُقرأ الرابط من process.env وقت إنشاء المجمع (وليس وقت استيراد الوحدة)،
       // حتى تلتقط الاختبارات قاعدة البيانات المؤقتة التي تُشغّلها في before().
-      connectionString: process.env.DATABASE_URL ?? env.DATABASE_URL,
+      ...databaseConnectionOptions(process.env.DATABASE_URL ?? env.DATABASE_URL, env.DB_TLS_MODE),
       max: env.DB_POOL_MAX,
       connectionTimeoutMillis: env.DB_CONNECT_TIMEOUT_MS,
       idleTimeoutMillis: 30_000,
