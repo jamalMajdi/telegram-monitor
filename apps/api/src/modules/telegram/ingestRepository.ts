@@ -223,6 +223,8 @@ export class PgIngestStore implements IngestStore {
           'update telegram_sources set duplicate_count = duplicate_count + 1 where id = $1',
           [input.source.id],
         );
+        await client.query(`insert into admin_bot_metrics (user_id,metric,dimension)
+          values ($1,'exact_duplicate',$2)`, [input.userId,input.source.id]);
         return { outcome: 'duplicate' as const, sourceId: input.source.id, identityId: null };
       }
 

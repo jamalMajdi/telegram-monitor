@@ -107,6 +107,12 @@ export class MessageProcessingService {
         return { state: 'ignored', reason: prepared.reason };
       }
 
+      // الحظر الديناميكي يُحسم قبل الفلاتر والتصنيف والذكاء الاصطناعي.
+      if (this.deps.store.blockedWord && await this.deps.store.blockedWord(input.userId, prepared.text, prepared.caption)) {
+        await this.deps.store.markIgnored({identityId:input.identityId,sourceId:input.sourceId,reason:'blocked_word',normalizationVersion:NORMALIZATION_VERSION});
+        return {state:'ignored',reason:'blocked_word'};
+      }
+
       // 2) الفلترة: قرار حتمي بحسب إصدار الإعدادات.
       const decision = await this.deps.filters.decide({
         userId: input.userId,

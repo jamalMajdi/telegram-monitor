@@ -10,6 +10,7 @@ import { PgNotificationsStore } from './modules/notifications/notificationsRepos
 import { PgDestinationHealth } from './modules/publishing/destinationHealth.js';
 import { DashboardService } from './modules/dashboard/dashboardService.js';
 import { PgDashboardStore } from './modules/dashboard/dashboardRepository.js';
+import { createOwnerBotService } from './modules/ownerBot/ownerBotService.js';
 
 // كائن تشغيل واحد لتكامل تيليجرام: يمنع عملاء أو اتصالات مكررة للحساب نفسه.
 const telegramRuntime = createTelegramRuntime();
@@ -43,7 +44,8 @@ const notifications = new NotificationService({
   emailAlerts: delivery.alertBridge,
 });
 
-const app = createApp({ telegramRuntime, notifications });
+const ownerBot = createOwnerBotService(telegramRuntime.manager);
+const app = createApp({ telegramRuntime, notifications, ownerBot });
 const server = app.listen(env.API_PORT, env.API_HOST, () => {
   logger.info({ port: env.API_PORT, host: env.API_HOST, env: env.NODE_ENV }, 'خادم API يعمل');
   logger.info(
@@ -53,6 +55,7 @@ const server = app.listen(env.API_PORT, env.API_HOST, () => {
   // الاحتفاظ (P4-د، Q23): **مشغّل واحد** يضم كل السياسات (المحتوى، الهويات، التسليمات،
   // الأخطاء، التدقيق) بدل مؤقتات متفرقة؛ كل تشغيل يُسجَّل في retention_runs.
   telegramRuntime.retention.start();
+  ownerBot.start();
   // تنظيف عملاء المصادقة المهجورين (تدقيق 2026-11-26): من يبدأ الربط ويغلق الصفحة
   // كان يترك اتصال MTProto حيّاً في الذاكرة إلى الأبد.
   telegramRuntime.logins.startSweeper();
@@ -85,6 +88,7 @@ const server = app.listen(env.API_PORT, env.API_HOST, () => {
 async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'إيقاف الخادم');
   server.close(async () => {
+    await ownerBot.stop();
     telegramRuntime.publishing.stopWorker();
     telegramRuntime.retention.stop();
     telegramRuntime.logins.stopSweeper();

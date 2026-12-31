@@ -5,6 +5,7 @@
  * وتُرفض أي عملية ربط/تحقق بخطأ 503 صريح دون أي طلب خارجي (نفس نمط تكامل تيليجرام).
  */
 import { env } from '../../config/env.js';
+import { query } from '../../db/pool.js';
 import { isBotCipherConfigured } from './botCipher.js';
 import { HttpBotApiClient, type BotApiClient } from './botApiClient.js';
 import { PublishBotService } from './botService.js';
@@ -72,7 +73,7 @@ export class PublishingRuntime {
     });
     this.routes = new PublishRouteService({ store, maxRoutesPerUser: env.TG_MAX_ROUTES_PER_USER });
     this.planner = new DeliveryPlanner({ store });
-    this.routing = new RoutingService({ store, enabled: env.TG_ROUTING_ENABLED, planner: this.planner, categoryConfig: getServiceCategoryConfig, aiGate: new AiGate({ enabled: env.AI_GATE_ENABLED, apiKey: env.GEMINI_API_KEY, cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID, cloudflareApiToken: env.CLOUDFLARE_API_TOKEN, cloudflareModel: env.CLOUDFLARE_AI_MODEL, model: env.GEMINI_MODEL, timeoutMs: env.AI_GATE_TIMEOUT_MS, totalTimeoutMs: env.AI_GATE_TOTAL_TIMEOUT_MS, failMode: env.AI_GATE_FAIL_MODE }) });
+    this.routing = new RoutingService({ store, enabled: env.TG_ROUTING_ENABLED, planner: this.planner, categoryConfig: getServiceCategoryConfig, aiGate: new AiGate({ enabled: env.AI_GATE_ENABLED, apiKey: env.GEMINI_API_KEY, cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID, cloudflareApiToken: env.CLOUDFLARE_API_TOKEN, cloudflareModel: env.CLOUDFLARE_AI_MODEL, model: env.GEMINI_MODEL, timeoutMs: env.AI_GATE_TIMEOUT_MS, totalTimeoutMs: env.AI_GATE_TOTAL_TIMEOUT_MS, failMode: env.AI_GATE_FAIL_MODE, onProviderCall: async (userId, provider) => { await query(`insert into admin_bot_metrics(user_id,metric,dimension) values($1,'ai_provider_call',$2)`,[userId,provider]); } }) });
 
     const deliveryStore = options.deliveryStore ?? new PgDeliveryStore();
     // المخطِّط نفسه للتوجيه وإعادة النشر: مصدر واحد لبناء الأجزاء.

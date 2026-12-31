@@ -37,8 +37,10 @@ import { createNotificationsRouter } from './modules/notifications/notifications
 import { NotificationService } from './modules/notifications/notificationsService.js';
 import { PgNotificationsStore } from './modules/notifications/notificationsRepository.js';
 import type { BotApiClient } from './modules/publishing/botApiClient.js';
+import type { OwnerBotService } from './modules/ownerBot/ownerBotService.js';
 
 export interface AppOptions {
+  ownerBot?: OwnerBotService;
   /** بوابة تيليجرام بديلة (اختبارات المحاكاة فقط)؛ الافتراضي: البوابة الحقيقية أو وضع غير مهيأ. */
   telegramGateway?: TelegramGateway;
   /** كائن تشغيل جاهز يُمرَّر عند الحاجة لاختبار مسارات تيليجرام دون إعادة بناء. */
@@ -154,6 +156,14 @@ export function createApp(options: AppOptions = {}): Express {
   app.use((req: Request, _res: Response, next: NextFunction) => {
     req.cookies = parseCookies(req.headers.cookie);
     next();
+  });
+
+  // Telegram's authenticated webhook is independent of user sessions and CSRF.
+  // It runs before request logging: denied updates produce neither a reply nor a log entry.
+  if (options.ownerBot) app.post('/api/v1/telegram/owner-bot-webhook', async (req, res) => {
+    if (!options.ownerBot!.webhookSecretValid(req.get('X-Telegram-Bot-Api-Secret-Token'))) { res.status(204).end(); return; }
+    try { await options.ownerBot!.handleUpdate(req.body); res.status(204).end(); }
+    catch { res.status(503).end(); }
   });
 
   const requestStarted = new WeakMap<Request, bigint>();

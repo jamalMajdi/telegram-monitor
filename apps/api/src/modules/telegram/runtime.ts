@@ -33,6 +33,7 @@ import { TelegramSourceService } from './sourceService.js';
 import { TelegramLoginService, type LoginLimits } from './loginService.js';
 import { PgRetentionStore } from '../retention/retentionRepository.js';
 import { RetentionService } from '../retention/retentionService.js';
+import { PgOwnerBotStore } from '../ownerBot/ownerBotStore.js';
 
 /** بوابة بديلة عند غياب الإعداد: تفشل بوضوح ولا تحاول أي اتصال. */
 class UnconfiguredGateway implements TelegramGateway {
@@ -152,7 +153,7 @@ export function createTelegramRuntime(
   // مشغّل الاحتفاظ الوحيد (Q23): يستخدم خط المعالجة والالتقاط القائمين بدل نسخ المنطق.
   const retention = new RetentionService({
     store: new PgRetentionStore(),
-    purgeContent: () => processing.purgeExpired(),
+    purgeContent: async () => { const purged=await processing.purgeExpired(); await new PgOwnerBotStore().cleanup(); return purged; },
     purgeIdentities: () => ingest.purgeExpiredIdentities(),
     ops,
     instance: `retention-${process.pid}`,

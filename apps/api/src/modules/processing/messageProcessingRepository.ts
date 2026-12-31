@@ -20,7 +20,8 @@ export type IgnoreReason =
   | 'no_source_filter'
   | 'self_message'
   | 'paused_source'
-  | 'processing_disabled';
+  | 'processing_disabled'
+  | 'blocked_word';
 
 export interface MatchEvidence {
   conditionId: string;
@@ -58,6 +59,7 @@ export interface ProcessingStore {
   }): Promise<void>;
   /** فشل المعالجة (لا يوقف نقطة الاستئناف — Q4). */
   markFailed(input: { identityId: string; sourceId: string; code: string }): Promise<void>;
+  blockedWord?(userId: string, text: string, caption: string): Promise<boolean>;
   /** هل يوجد محتوى بالبصمة نفسها لهذا المستخدم في رسالة أخرى داخل نافذة الاحتفاظ؟ (Q6) */
   isRepeatContent(input: { userId: string; identityId: string; contentHash: string }): Promise<boolean>;
   /** حفظ المحتوى والنتائج والعدّادات في معاملة واحدة. */
@@ -78,6 +80,14 @@ export interface ProcessingStore {
 }
 
 export class PgMessageProcessingStore implements ProcessingStore {
+  async blockedWord(userId: string, text: string, caption: string): Promise<boolean> {
+    const rows = await query<{ normalized: string }>('select normalized from admin_blocked_words where user_id=$1', [userId]);
+    if (!rows.rowCount) return false;
+    const { normalizeArabic } = await import('../publishing/smartFunnel.js');
+    const content = ` ${normalizeArabic(`${text} ${caption}`)} `;
+    return rows.rows.some(row => content.includes(` ${row.normalized} `));
+  }
+
   async contentRetentionHours(userId: string): Promise<number> {
     const res = await query<{ content_retention_hours: number }>(
       'select content_retention_hours from user_settings where user_id = $1',

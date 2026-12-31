@@ -50,6 +50,13 @@ describe('بوابة Gemini بمخرجات محاكاة فقط', () => {
     assert.equal(result.decision, 'fallback_allow');
     assert.ok(!JSON.stringify(result).includes(fakeKey));
   });
+  it('يعد محاولات المزود الفعلية لا إصابات الذاكرة ولا الطلبات المشتركة', async () => {
+    const calls:string[]=[];
+    const gate=make(async()=>envelope({keep:true,category:'student_request',confidence:.9,reason:'طلب'}),'allow',
+      {onProviderCall:async(userId,provider)=>{calls.push(`${userId}:${provider}`);}});
+    const item=example('طلب مشروع اختبار العد');await Promise.all([gate.classify(item),gate.classify(item)]);await gate.classify(item);
+    assert.deepEqual(calls,['u1:gemini']);
+  });
   it('يتشارك الطلبات المتزامنة ويحفظها 24 ساعة ويعزل المستخدمين', async () => {
     let calls = 0;
     const gate = make(async () => { calls++; await new Promise(r => setTimeout(r, 15)); return envelope({ keep: true, category: 'student_request', confidence: .9, reason: 'طلب مساعدة' }); });

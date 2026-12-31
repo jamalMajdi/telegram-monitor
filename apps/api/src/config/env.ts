@@ -39,6 +39,11 @@ const envSchema = z.object({
   RETENTION_OUTBOX_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
   RETENTION_RUNS_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
   DB_SIZE_WARNING_MIB: z.coerce.number().int().min(1).max(10000000).default(350),
+  ADMIN_TELEGRAM_CHAT_ID: optionalWhenEmpty(z.string().regex(/^[1-9]\d{0,15}$/)),
+  ADMIN_BOT_WEBHOOK_SECRET: optionalWhenEmpty(z.string().regex(/^[A-Za-z0-9_-]{32,256}$/)),
+  DAILY_SUMMARY_HOUR_UTC: z.coerce.number().int().min(0).max(23).default(19),
+  WATCHDOG_SILENCE_HOURS: z.coerce.number().int().min(1).max(720).default(6),
+  WATCHDOG_ALERT_COOLDOWN_MINUTES: z.coerce.number().int().min(1).max(10080).default(180),
 
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(10080).default(480),
   SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).max(8760).default(720),
