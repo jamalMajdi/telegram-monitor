@@ -54,9 +54,9 @@ export class AiGate {
   constructor(private readonly options: GateOptions) {}
   get enabled(): boolean { return this.options.enabled; }
 
-  async classify(input: { userId: string; hash: string; text: string; caption: string }): Promise<GateDecision> {
+  async classify(input: { userId: string; hash: string; text: string; caption: string; failClosed?: boolean }): Promise<GateDecision> {
     const start = Date.now();
-    const fallback = (reason: string): GateDecision => ({ decision: 'fallback_allow', provider: 'none', category: null, confidence: null, reason, latencyMs: Date.now() - start });
+    const fallback = (reason: string): GateDecision => ({ decision: input.failClosed ? 'reject' : 'fallback_allow', provider: 'none', category: null, confidence: null, reason, latencyMs: Date.now() - start });
     if (!this.enabled) return fallback('gemini:not_configured'); // Caller bypasses gate when disabled.
     const key = `${input.userId}:${this.options.model}:${this.options.cloudflareModel ?? ''}:${input.hash}`;
     const cached = this.cache.get(key);
@@ -99,7 +99,7 @@ export class AiGate {
       timer = setTimeout(() => {
         controller.abort();
         reject(new GateChainFailure('total_timeout'));
-      }, this.options.totalTimeoutMs ?? 8000);
+      }, Math.min(this.options.totalTimeoutMs ?? 8000, 8000));
     });
     try {
       // The race also bounds non-cooperative fetch implementations or body readers.

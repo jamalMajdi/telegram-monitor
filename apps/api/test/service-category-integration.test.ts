@@ -64,7 +64,7 @@ after(async () => { if (server) await server.close(); });
 
 it('يعالج طلبات التقنية والتعليم حتى دون مطابقة فلتر ويوجه كل رسالة لوجهة واحدة', async () => {
   for (const [text, destination] of [
-    ['مطلوب بحث عن برمجة موقع', studentDestination], ['أحتاج تقرير عن بايثون', studentDestination],
+    ['مطلوب بحث عن برمجة موقع', studentDestination], ['أبي شخص يحل لي تقرير عن بايثون', studentDestination],
     ['أبغى برمجة موقع', h.destinationId], ['مطلوب مبرمج مشروع تخرج تطبيق جوال', h.destinationId],
     ['احتاج برمجة موقع وتطويره للواجب', h.destinationId],
   ]) {
@@ -75,71 +75,88 @@ it('يعالج طلبات التقنية والتعليم حتى دون مطاب
   }
 });
 
-it('الملتبس بلا تسليم حتى يختار الإنسان التصنيف، ثم يتطلب موافقة صريحة', async () => {
-  const id = await emit('مطلوب موقع');
-  let row = await server.sql('select publish_state,review_state::text,matched_count,service_category_match from message_identity where id=$1', [id]);
-  assert.equal(row.rows[0]?.publish_state, 'awaiting_review');
-  assert.equal(row.rows[0]?.matched_count, 0);
-  assert.equal(row.rows[0]?.service_category_match, true);
-  assert.equal((await server.sql('select * from deliveries where identity_id=$1', [id])).rowCount, 0);
-  const result = await h.api.post(`/api/v1/telegram/results/${id}/classification`, { classificationId: softwareId });
-  assert.equal(result.status, 200, JSON.stringify(result.body));
-  row = await server.sql('select destination_id,status::text from deliveries where identity_id=$1', [id]);
-  assert.equal(row.rows[0]?.destination_id, h.destinationId);
-  assert.equal(row.rows[0]?.status, 'awaiting_review');
-});
-
-it('إعادة التوجيه المتزامنة محمية حتى مع فشل بوابة AI، وقيد القاعدة يرفض وجهة أخرى', async () => {
-  await h.api.post(`/api/v1/telegram/publish/routes/${softwareRoute}/deactivate`);
-  await h.api.post(`/api/v1/telegram/publish/routes/${studentRoute}/deactivate`);
-  const id = await scenario.emit(h, 'أبغى برمجة موقع لمشروع خاص');
-  for (let i = 0; i < 200; i++) {
-    const state = await server.sql('select state::text from message_identity where id=$1', [id]);
-    if (state.rows[0]?.state === 'processed') break;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  assert.equal((await h.api.post(`/api/v1/telegram/publish/routes/${softwareRoute}/activate`)).status, 200);
-  assert.equal((await h.api.post(`/api/v1/telegram/publish/routes/${studentRoute}/activate`)).status, 200);
-  const { RoutingService } = await import('../src/modules/publishing/routingService.js');
-  const { PgPublishStore } = await import('../src/modules/publishing/publishRepository.js');
-  const { AiGate } = await import('../src/modules/publishing/aiGate.js');
-  const { getServiceCategoryConfig } = await import('../src/modules/processing/serviceCategoryConfig.js');
-  let calls = 0;
-  const gate = new AiGate({ enabled: true, apiKey: 'fake', model: 'test', timeoutMs: 100, failMode: 'allow', fetch: async () => { calls++; throw new Error('offline'); } });
-  const routing = new RoutingService({ store: new PgPublishStore(), enabled: true, aiGate: gate, categoryConfig: getServiceCategoryConfig });
-  const input = { userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] };
-  await Promise.all(Array.from({ length: 12 }, () => routing.routeMessage(input)));
-  const rows = await server.sql('select destination_id from deliveries where identity_id=$1', [id]);
-  assert.deepEqual(rows.rows.map((r) => r.destination_id), [h.destinationId]);
-  assert.ok(calls > 0, 'اختُبر فشل مزود الذكاء الاصطناعي فعلياً');
-  const ai = await server.sql('select ai_decision from message_identity where id=$1', [id]);
-  assert.equal(ai.rows[0]?.ai_decision, 'fallback_allow');
-  await assert.rejects(server.sql(`insert into deliveries(user_id,identity_id,destination_id,route_id,status,review)
-    values($1,$2,$3,$4,'queued','not_required')`, [h.userId, id, studentDestination, studentRoute]), /service_category_one_destination_only/);
-});
-
-it('اختلاف بوابة AI حول نية الرسالة لا ينشرها تلقائياً ولا يلغيها', async () => {
+async function prepareForManualRouting(text: string): Promise<string> {
   assert.equal((await h.api.post(`/api/v1/telegram/publish/routes/${softwareRoute}/deactivate`)).status, 200);
-  const id = await scenario.emit(h, 'أبغى برمجة موقع خاص للمتجر');
-  for (let i = 0; i < 200; i++) {
-    if ((await server.sql('select state::text from message_identity where id=$1', [id])).rows[0]?.state === 'processed') break;
-    await new Promise((r) => setTimeout(r, 25));
+  const id = await scenario.emit(h, text);
+  for (let i=0;i<200;i++) {
+    const r=await server.sql("select state::text,publish_state from message_identity where id=$1",[id]);
+    if(r.rows[0]?.state==='processed' && r.rows[0]?.publish_state==='rejected_by_ai') break;
+    await new Promise(r=>setTimeout(r,25));
   }
-  await server.sql("update message_identity set review_state='none' where id=$1", [id]);
-  assert.equal((await h.api.post(`/api/v1/telegram/publish/routes/${softwareRoute}/activate`)).status, 200);
-  const { RoutingService } = await import('../src/modules/publishing/routingService.js');
-  const { PgPublishStore } = await import('../src/modules/publishing/publishRepository.js');
-  const { AiGate } = await import('../src/modules/publishing/aiGate.js');
-  const { getServiceCategoryConfig } = await import('../src/modules/processing/serviceCategoryConfig.js');
-  const gate = new AiGate({ enabled: true, apiKey: 'fake', model: 'test', timeoutMs: 100, failMode: 'allow', fetch: async () =>
-    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ keep: false, category: 'advertiser', confidence: 0.9, reason: 'إعلان' }) }] } }] })) });
-  const routing = new RoutingService({ store: new PgPublishStore(), enabled: true, aiGate: gate, categoryConfig: getServiceCategoryConfig });
-  await routing.routeMessage({ userId: h.userId, identityId: id, sourceId: h.sourceId, matchedFilterIds: [] });
-  const row = await server.sql('select destination_id,status::text from deliveries where identity_id=$1', [id]);
-  assert.equal(row.rows[0]?.destination_id, h.destinationId);
-  assert.equal(row.rows[0]?.status, 'awaiting_review');
+  assert.equal((await h.api.post(`/api/v1/telegram/publish/routes/${softwareRoute}/activate`)).status,200);
+  await server.sql("update message_identity set publish_state='not_routed',review_state='none',ai_decision=null,ai_reason=null,ai_provider=null where id=$1",[id]);
+  return id;
+}
+
+it('يرفض القصير والملتبس بلا تسليم أو مراجعة حين لا يتاح AI', async () => {
+  const id=await emit('مطلوب موقع');
+  const row=await server.sql('select publish_state,review_state::text from message_identity where id=$1',[id]);
+  assert.equal(row.rows[0]?.publish_state,'rejected_by_ai');
+  assert.equal(row.rows[0]?.review_state,'none');
+  assert.equal((await server.sql('select 1 from deliveries where identity_id=$1',[id])).rowCount,0);
 });
 
+it('المنطقة الرمادية تنشر مرة واحدة فقط بعد تأكيد AI', async () => {
+  const id=await prepareForManualRouting('محتاج مساعدة في موقع للمتجر الاول');
+  const { RoutingService }=await import('../src/modules/publishing/routingService.js');
+  const { PgPublishStore }=await import('../src/modules/publishing/publishRepository.js');
+  const { AiGate }=await import('../src/modules/publishing/aiGate.js');
+  const { getServiceCategoryConfig }=await import('../src/modules/processing/serviceCategoryConfig.js');
+  let calls=0;
+  const gate=new AiGate({enabled:true,apiKey:'fake',model:'test',timeoutMs:100,failMode:'allow',fetch:async()=>{
+    calls++; return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({keep:true,category:'tech_request',confidence:.95,reason:'طلب تقني'})}]}}]}));
+  }});
+  const routing=new RoutingService({store:new PgPublishStore(),enabled:true,aiGate:gate,categoryConfig:getServiceCategoryConfig});
+  const input={userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]};
+  await Promise.all(Array.from({length:12},()=>routing.routeMessage(input)));
+  assert.ok(calls>0);
+  const rows=await server.sql('select destination_id,status::text,review::text from deliveries where identity_id=$1',[id]);
+  assert.equal(rows.rowCount,1);assert.equal(rows.rows[0]?.destination_id,h.destinationId);
+  assert.equal(rows.rows[0]?.status,'queued');assert.equal(rows.rows[0]?.review,'not_required');
+  const state=await server.sql('select publish_state,review_state::text,ai_provider from message_identity where id=$1',[id]);
+  assert.equal(state.rows[0]?.publish_state,'routed'); assert.equal(state.rows[0]?.review_state,'none');
+  assert.ok(['gemini','cache'].includes(state.rows[0]?.ai_provider as string));
+  await assert.rejects(server.sql(`insert into deliveries(user_id,identity_id,destination_id,route_id,status,review)
+    values($1,$2,$3,$4,'queued','not_required')`,[h.userId,id,studentDestination,studentRoute]),/service_category_one_destination_only/);
+});
+
+for (const kind of ['reject','failure','timeout','uncertain'] as const) {
+  it(`المنطقة الرمادية تغلق بلا نشر أو مراجعة عند ${kind}`, async () => {
+    const id=await prepareForManualRouting(`محتاج مساعدة في موقع للمتجر ${kind}`);
+    const { RoutingService }=await import('../src/modules/publishing/routingService.js');
+    const { PgPublishStore }=await import('../src/modules/publishing/publishRepository.js');
+    const { AiGate }=await import('../src/modules/publishing/aiGate.js');
+    const { getServiceCategoryConfig }=await import('../src/modules/processing/serviceCategoryConfig.js');
+    let calls=0;
+    const gate=new AiGate({enabled:true,apiKey:'fake',model:'test',timeoutMs:40,totalTimeoutMs:80,failMode:'allow',fetch:async()=>{
+      calls++;
+      if(kind==='failure') throw new Error('offline');
+      if(kind==='timeout') return new Promise<Response>(()=>{});
+      const result=kind==='reject' ? {keep:false,category:'chatter',confidence:.95,reason:'ليس طلب خدمة'}
+        : {keep:true,category:'tech_request',confidence:.5,reason:'غير مؤكد'};
+      return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}));
+    }});
+    const out=await new RoutingService({store:new PgPublishStore(),enabled:true,aiGate:gate,categoryConfig:getServiceCategoryConfig})
+      .routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
+    assert.ok(calls>0);assert.equal(out.publishState,'rejected_by_ai');
+    const row=await server.sql('select publish_state,review_state::text,ai_decision from message_identity where id=$1',[id]);
+    assert.equal(row.rows[0]?.ai_decision,'reject');assert.equal(row.rows[0]?.review_state,'none');
+    assert.equal((await server.sql('select 1 from deliveries where identity_id=$1',[id])).rowCount,0);
+  });
+}
+
+it('الدرجة العالية تنشر دون استدعاء AI', async () => {
+  const id=await prepareForManualRouting('أبغى برمجة موقع لمتجر مختلف تماماً');
+  const { RoutingService }=await import('../src/modules/publishing/routingService.js');
+  const { PgPublishStore }=await import('../src/modules/publishing/publishRepository.js');
+  const { AiGate }=await import('../src/modules/publishing/aiGate.js');
+  const { getServiceCategoryConfig }=await import('../src/modules/processing/serviceCategoryConfig.js');
+  let calls=0;
+  const gate=new AiGate({enabled:true,apiKey:'fake',model:'test',timeoutMs:100,failMode:'allow',fetch:async()=>{calls++;throw new Error('unexpected')}});
+  const out=await new RoutingService({store:new PgPublishStore(),enabled:true,aiGate:gate,categoryConfig:getServiceCategoryConfig})
+    .routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
+  assert.equal(calls,0);assert.equal(out.publishState,'routed');assert.equal(out.reviewRequested,0);
+});
 
 it('يرفض التسريبات الحقيقية والعروض والدورات بلا نشر أو تكديس مراجعة', async () => {
   const { RoutingService } = await import('../src/modules/publishing/routingService.js');
@@ -162,6 +179,7 @@ it('يرفض التسريبات الحقيقية والعروض والدورات
     }
     // Exercise routing even when an independent keyword filter admitted the ad.
     await server.sql('update message_content set message_text=$2,text_length=char_length($2::text) where identity_id=$1',[id,examples[n]]);
+    await server.sql("update message_identity set publish_state='not_routed' where id=$1",[id]);
     const out = await routing.routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
     assert.notEqual(out.publishState,'awaiting_review', `example ${n}`);
     assert.equal((await server.sql('select 1 from deliveries where identity_id=$1',[id])).rowCount,0);
@@ -200,7 +218,7 @@ it('قفل البصمة يمنع تسليم نسختين عند السباق ب�
     await new Promise(r=>setTimeout(r,25));
   }
   // Simulate both processors having observed no prior fingerprint before either commit.
-  await server.sql('update message_identity set is_repeat=false where id=any($1::uuid[])',[ids]);
+  await server.sql("update message_identity set is_repeat=false,publish_state='not_routed' where id=any($1::uuid[])",[ids]);
   assert.equal((await h.api.post(`/api/v1/telegram/publish/routes/${softwareRoute}/activate`)).status,200);
   const { RoutingService }=await import('../src/modules/publishing/routingService.js');
   const { PgPublishStore }=await import('../src/modules/publishing/publishRepository.js');

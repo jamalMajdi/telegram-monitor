@@ -120,7 +120,8 @@ it('يسجل cloudflare في قاعدة البيانات عند فشل Gemini ب
 });
 
 it('فشل Gemini وCloudflare في allow لا يطلب المراجعة', async () => {
-  const { h, id } = await setup('أبغى برمجة موقع لخدمة خاصة جديدة آخر');
+  const { h, id } = await setup('أبي شخص فوتوشوب لمشروع محل تجاري');
+  await server.sql("update message_identity set review_state='none' where id=$1", [id]);
   const svc = new Routing({ store: new Store(), enabled:true, aiGate:new Gate({enabled:true,apiKey:'test',model:'gemini-3.5-flash-lite',timeoutMs:100,failMode:'allow',cloudflareAccountId:'account',cloudflareApiToken:'token',cloudflareModel:'@cf/meta/llama-3.3-70b-instruct-fp8-fast',fetch:async () => new Response('',{status:429})})});
   const out = await svc.routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
   assert.equal(out.publishState,'routed');
@@ -142,7 +143,7 @@ it('بوابة مفعلة بلا مفتاح Gemini تطبق allow عند غيا�
 it('رفض قواعدي لإعلان يحفظ rules دون استدعاء المزودين', async () => {
   const {h,id}=await setup('مبرمج لخدمة خاصة جديدة'); let calls=0;
   // Exercise the eligible gate independently of the existing keyword/exclusion filter.
-  await server.sql('update message_content set message_text=$2,text_length=char_length($2::text) where identity_id=$1',[id,'عذر طبي بتطبيق صحتي مبرمج']);
+  await server.sql('update message_content set message_text=$2,text_length=char_length($2::text) where identity_id=$1',[id,'عذر طبي بتطبيق صحتي متوفر مبرمج']);
   const out=await service(async()=>{calls++;throw new Error('not expected');},'allow').routeMessage({userId:h.userId,identityId:id,sourceId:h.sourceId,matchedFilterIds:[]});
   assert.equal(calls,0);assert.equal(out.publishState,'rejected_by_ai');
   const r=await server.sql('select ai_provider,ai_decision,ai_reason from message_identity where id=$1',[id]);

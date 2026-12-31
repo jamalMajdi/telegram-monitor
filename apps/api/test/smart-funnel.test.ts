@@ -33,3 +33,13 @@ describe('قمع القواعد قبل الذكاء الاصطناعي', () => {
     assert.equal(evaluate({text:'مطلوب خدمة جديدة',caption:''},{low:3,high:8}).route,'reject');
   });
 });
+
+describe('تمييز العذر الطبي الإعلاني', () => {
+  it('لا يحظر استفسار الطالب لمجرد ذكر عذر طبي', () => {
+    const out = classify('قدمت عذر طبي وقبلته الجامعة لكن درجتي لم تتغير');
+    assert.notEqual(out.reason, 'rules:block_ad');
+  });
+  it('يرى للمشروع ضمن المجموعات', () => { const out = classify('أحتاج مساعدة للمشروع الجديد'); assert.ok(out.score > 3); });
+  it('يحظر عرض إصدار العذر الطبي', () => assert.equal(classify('عذر طبي معتمد متوفر فوري').reason, 'rules:block_ad'));
+  it('يحظر عرض السكليف', () => assert.equal(classify('سكليف معتمد إصدار فوري').reason, 'rules:block_ad'));
+});

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyServiceCategory } from '../src/modules/processing/serviceCategory.js';
+import { classifyServiceCategory, hasNegatedServiceRequest } from '../src/modules/processing/serviceCategory.js';
 
 describe('التصنيف المحافظ للخدمات', () => {
   const cases: [string, ReturnType<typeof classifyServiceCategory>][] = [
@@ -49,3 +49,23 @@ describe('التصنيف المحافظ للخدمات', () => {
   }
   it('يقرأ التعليق أيضاً', () => assert.equal(classifyServiceCategory('', 'مطلوب تصميم تطبيق'), 'programming'));
 });
+
+describe('صيغ الطلب واللواصق الإضافية', () => {
+  for (const text of ['أحتاج تطوير لتطبيق متجر', 'مطلوب تطوير بالتطبيق الحالي', 'أحتاج تطوير وموقع آخر']) {
+    it(`يرى الطلب التقني: ${text}`, () => assert.equal(classifyServiceCategory(text), 'programming'));
+  }
+  for (const text of ['ياليت أحد يشرح لي مادة المحاسبة', 'أحتاج مراجعة محاسبة وحلها']) {
+    it(`يرى الطلب الدراسي: ${text}`, () => assert.equal(classifyServiceCategory(text), 'student'));
+  }
+  it('يرى طلب التصميم', () => {
+    assert.equal(classifyServiceCategory('أحتاج شخص متمكن من فوتوشوب'), 'programming');
+    assert.equal(classifyServiceCategory('مطلوب تصميم شعار للمتجر'), 'programming');
+  });
+  it('يتعرف على مشروع ملتصق باللام دون القطع بفئته', () => assert.equal(classifyServiceCategory('أحتاج مساعدة للمشروع'), 'awaiting_review'));
+  for (const text of ['ياليت أحد يشرح التسجيل', 'أحتاج تجميعات للمادة', 'أحتاج امتحانات سابقة للمادة']) {
+    it(`يستبعد الإداري ومواد المذاكرة: ${text}`, () => assert.equal(classifyServiceCategory(text), 'unrelated'));
+  }
+  it('لا يطابق جزء كلمة', () => assert.equal(classifyServiceCategory('مطلوب موقعية الاختبار البديل'), 'unrelated'));
+});
+
+it('يرفض نفي الطلب حتى لو تلاه وصف خدمة', () => assert.equal(hasNegatedServiceRequest('ما أبي أحد يسوي لي مشروع جافا'), true));

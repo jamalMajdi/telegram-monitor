@@ -194,7 +194,7 @@ export class MessageProcessingService {
             // 6) التوجيه إلى وجهات النشر (7-ب): بعد ثبوت التصنيف والقالب.
             //    فشل التوجيه يُسجَّل ولا يُحوّل الرسالة إلى failed (المعالجة مكتملة أصلاً).
             let deliveries = 0;
-            if (this.deps.routing && !isRepeat) {
+            if (this.deps.routing && (!isRepeat || categoryConfig)) {
               try {
                 const routed = await this.deps.routing.routeMessage({
                   userId: input.userId,
